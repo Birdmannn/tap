@@ -190,23 +190,38 @@ main { width: 100%; min-width: 0; }
   .heading-logo { animation: none; }
 }
 
+footer { background: #000; padding-inline: 24px; }
 .footer-brand { display: inline-flex; align-items: center; gap: 8px; }
 .footer-brand img { width: 26px; height: 26px; object-fit: contain; }
 
 /* The homepage guide starts below the existing hero and subtitle. */
 .home-guide { margin-top: 44px; }
-.guide-availability {
+.guide-identity {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  padding: 16px 0;
-  border-top: 1px solid #dedede;
-  color: #686868;
-  font-size: 12px;
-  line-height: 1.7;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
   margin: 0;
+  padding-block: 28px;
+  border-top: 1px solid #dedede;
+  border-bottom: 1px solid #dedede;
 }
-.guide-availability > span, .guide-connection-state > span {
+.guide-wordmark {
+  font-family: 'Manrope', sans-serif;
+  font-weight: 800;
+  font-size: clamp(56px, 5vw, 72px);
+  line-height: 1;
+  letter-spacing: -.08em;
+}
+.guide-protocol-name {
+  font-family: 'Redaction 35', Times, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(17px, 1.6vw, 22px);
+  line-height: 1.4;
+  color: #626262;
+}
+.guide-connection-state > span {
   width: 5px;
   height: 5px;
   background: #171717;
@@ -266,7 +281,7 @@ main { width: 100%; min-width: 0; }
 }
 .guide-row:focus-within .guide-number { color: #171717; transform: rotate(-5deg); }
 @media (hover: hover) {
-  .guide-card:hover { transform: translateY(-3px); border-color: #9b9b9b; box-shadow: 0 8px 24px #00000008; }
+  .guide-card:hover { transform: translateY(-3px); border-color: #000; box-shadow: 0 8px 24px #00000008; }
   .guide-row:has(.guide-card:hover) .guide-number { color: #171717; transform: rotate(-5deg); }
 }
 .guide-wallet { margin-top: 24px; padding-top: 24px; border-top: 1px solid #e8e8e8; }

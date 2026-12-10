@@ -69,7 +69,7 @@ test('old simulated treasury data is never shown as real funds', async ({ page }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expect(page.getByText('Old demo')).toHaveCount(0)
-  await expect(page.getByText('You can connect your wallet today.', { exact: false })).toBeVisible()
+  await expect(page.getByLabel('Tap — Treasury Allowance Protocol', { exact: true })).toBeVisible()
   await expect(page.getByText('Simulate next interval', { exact: false })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

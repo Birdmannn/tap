@@ -48,7 +48,10 @@ export default function HomeGuide({ wallet }: { wallet: Wallet }) {
   </div>
 
   return <div className="home-guide">
-    <p className="guide-availability"><span aria-hidden="true" />You can connect your wallet today. The salary and payment features below are still being built.</p>
+    <div className="guide-identity" aria-label="Tap — Treasury Allowance Protocol">
+      <span className="guide-wordmark">tap</span>
+      <span className="guide-protocol-name">Treasury Allowance Protocol</span>
+    </div>
     <GuideSection id="what" title="what?" introduction="One big payment. A little money to live on, regularly." items={[
       { title: 'A place for your work payments.', description: 'Give your client your own Tap payment address. They send your earnings there, ready for your salary.' },
       { title: 'A salary you pay yourself.', description: 'Choose how much money you receive and how often. Get paid in small amounts, even when your work pays in one big lump.' },
