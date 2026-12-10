@@ -1,0 +1,222 @@
+# Styling context for Tap
+
+Recorded 10 December 2026 for another Codex thread to continue without needing the conversation. This document records reference research and user decisions. The user subsequently authorized the header and page shell update described below; a full reconstruction has not been requested.
+
+## User decisions and current status
+
+- Tap must use black, white, and genuinely neutral grays throughout. No green tint, including backgrounds, borders, focus rings, indicators, and favicon. FON's colored states are not permission to add color to Tap.
+- The user does not want a side navigation in the eventual reconstructed UI.
+- The lowercase `tap` wordmark must have no adjacent arrow when restored. Header contents are currently removed at the user’s request; see the saved details below.
+- Six generated logo concepts exist in `design/logo/tap-logo-concepts.png`, with generation notes in `design/logo/README.md`. No concept was selected or approved for implementation. Do not treat a previous assistant recommendation as approval.
+- After pausing reconstruction for research, the user authorized transforming the header and placing the whole page in a shell about 70% of the screen width. That targeted change is implemented: desktop shell 70%, tablet shell 85% at 1100px and below, phone shell viewport minus 40px at 760px and below. No fixed desktop pixel cap was added.
+- Tap remains a React/TypeScript/Vite local demo. The side navigation is removed. The header is currently a floating black bar with a white Redaction 35 Italic “i” centered in its left semicircular end: desktop height 62.4px with 26px top spacing, mobile height 49.2px with 20.5px top spacing. The user requested a further 20% height reduction and fully rounded ends; `border-radius: 9999px` creates a pill rather than an ellipse. It retains a subtle neutral shadow. Existing salary content and behavior remain. Monochrome styling is implemented in `src/index.css`, `src/App.css`, and `public/favicon.svg`.
+- Current implementation now uses real JoyID wallet connection, mainnet by default. Simulated balances, deposits, and payouts were removed from the interface at the user’s request. Treasury creation/funding and Fiber payouts remain unavailable; do not present unimplemented functions as live.
+
+## Header contents saved for later
+
+The user requested removing everything from the header and keeping it in mind. Do not restore these elements without direction:
+
+- Left: lowercase `tap` wordmark, Manrope weight 800, 48px desktop / 38px mobile, tight negative tracking, no arrow.
+- Protocol caption: “Treasury Allowance Protocol”, separated by a vertical rule; hidden on mobile.
+- Right: outlined “Local demo” pill and circular information disclosure with an inset ring and `i` glyph.
+- Disclosure heading: “Your money. A steadier rhythm.”
+- Disclosure copy: “Turn contract earnings into a regular salary. Tap is being built on CKB and Fiber.”
+- Disclosure demo note: “This is a local planning demo. No wallet is connected and no funds are locked or transferred.”
+
+The main-content demo banner remains visible. The header is an intermediate design step. The user subsequently requested the Redaction “i”; the former wordmark, caption, demo pill, and disclosure remain removed. The glyph is now an interactive information trigger; see the expansion behavior below.
+
+## Reference repository
+
+The user called it `../fon`, but confirmed the intended repository is **`../freightonnervos`**. From this workspace its frontend is:
+
+```text
+/Users/torti/ckb/freightonnervos/frontend
+```
+
+It is a Next.js application, whereas Tap is Vite/React. Learn its visual patterns without copying its routing, wallet integrations, or framework setup into Tap. The reference repo was inspected read-only.
+
+Read `frontend/AGENTS.md` before editing that repository. It requires inspecting comparable screens and reusing existing components/classes for FON UI work; it also has Next.js-specific guidance. Those instructions do not mean Tap needs a Next.js migration.
+
+## Overall visual language
+
+FON uses a compact, centered app shell with a fixed top header, restrained page chrome, dense text-led content, outlined controls, and small muted metadata. Cards have subtle borders; dialogs have stronger outlines, larger rounded corners, and shadows. It is not a wide sidebar dashboard.
+
+Not all controls are pills: wallet controls are rounded pills, the information button is circular, and modal confirmation controls are rectangular with square corners. Preserve this distinction when discussing the reference.
+
+FON is also not exclusively monochrome: it has cream theme options, colored action states, status pulses, and rainbow highlights. These are reference facts, not Tap requirements.
+
+## Layout and responsive behavior
+
+Source: `app/styles/campaign.css`, `app/styles/README.md`, `app/page.tsx`, `app/styles/profile.css`.
+
+- The default feed/profile shell is `42rem` wide, centered, with `width: 100%` and a maximum width. Tablet screens retain that maximum rather than stretching the feed to the viewport.
+- The fixed header aligns to the shell, has side clearance, and paints the page background across the viewport. Default vertical padding is `1rem`; tablet padding is `0.75rem`.
+- The desktop feed has `2rem` outer padding, reduced to `1rem` on tablets. Content gets top clearance for the fixed header.
+- Feed/tablet rules apply through `48.3rem`; detail/tablet rules through `57.96rem`. Phone adjustments begin at `30rem`.
+- Narrow layouts wrap header actions, reduce spacing and type sizes, and rearrange components while preserving interaction styles.
+- Profile content also uses a centered shell, with smaller local grids for avatar, summary, and actions.
+
+Width caveat: the styles README describes detail as `50.4rem`, but current CSS defines default `42rem`, intermediate/expanded `50.4rem`, and `--campaign-detail-width: 61.2rem`. Check the class actually used by a screen before reproducing its width. The default shell was observed on the home page; do not collapse all variants into one claimed detail width.
+
+## Typography
+
+Source: `app/styles/base.css`, `app/layout.tsx`, `app/styles/create-review.css`.
+
+- FON's actual body font is **Cruyff Sans**, with Arial/Helvetica/sans-serif fallbacks. It is loaded via a remote `@font-face` declaration in `base.css`.
+- The Next layout also configures Geist, Geist Mono, and Press Start 2P variables. Their presence does not mean every screen uses them; local CSS explicitly selects Cruyff Sans in many components.
+- Technical values, addresses, and some metadata use monospace stacks.
+- Small informational copy and review section labels commonly use `0.85rem`, `1.35` line-height, and zero letter spacing.
+- Review titles use heavy weight (`800`), tight line-height (`1.05`), and responsive sizing around `1.2rem–1.55rem`. Body content is around `0.9rem` with `1.5` line-height.
+- Tap now uses Manrope as the primary font for body and headings/wordmark, as explicitly requested by the user. Do not silently assume a matching font must be copied or is available locally.
+
+## Theme and surfaces
+
+Source: `app/styles/base.css`, `app/styles/campaign.css`.
+
+| FON token | Reference value | Purpose |
+| --- | --- | --- |
+| `--background` | `#ffffff` | Default page and surfaces |
+| `--foreground` | `#171717` | Text and strong outlines |
+| `--tertiary-background` | `#f3f4f6` | Secondary surfaces |
+| `--campaign-card-border` | `#e5e7eb` | Light card outlines |
+| `--background-light-cream` | `#f2f0e4` | Optional FON theme only |
+
+FON's grays such as `#6b7280` and `#9ca3af` have a color tint. Tap's neutral-only constraint means use achromatic equivalents, not those literals, in any future adaptation.
+
+Cards use `1px` borders. Interactive cards can scale to `1.008` with a subtle `0 10px 26px rgba(0,0,0,0.08)` shadow. Static content should not acquire a pointer cursor just to resemble a clickable card.
+
+## Header and controls
+
+Source: `app/_components/AppShellHeader.tsx`, `app/styles/header.css`, `app/styles/wallet.css`, `app/styles/create-modal.css`.
+
+- Header information control: circular `2.6rem` button with a `2px` foreground border, inset inner ring, and small `i` glyph. On hover/focus the inner ring expands slightly.
+- Wallet control: outlined pill, `2px` foreground border, page-colored fill. Hover inverts foreground/background over about `400ms`.
+- Header actions form a compact right-aligned inline flex row with roughly `0.65rem` gaps.
+- Lightweight campaign actions are borderless icon/text controls, using muted default colors and local active states.
+- Confirmation buttons (`create-info-confirm-btn`) are square-cornered, `2px` outlined, compact (`0.32rem 0.9rem` padding), `0.85rem` text. Groups sit flush; adjacent borders overlap by `2px`.
+- The primary confirmation control has a filled background. Disabled controls reduce opacity, use a not-allowed cursor, and suppress transformations.
+- FON uses red/green/purple/blue for particular interactions. Tap must translate any such states into neutral styling, text, shape, or icons instead.
+
+## Dialogs and information surfaces
+
+Source: `app/_components/FreightInfoModal.tsx`, `app/styles/header.css`, `app/styles/create-modal.css`.
+
+- Header info dialogs use page background, a `2px` foreground outline, `1.5rem` radius, a shadow, and a scrollable body capped at `60vh`.
+- Creation dialogs use a centered fixed shell, `2.5rem` radius, a `2px` outline, `80vh` height, and scrollable content.
+- Modal backdrops are lightly darkened and blurred (`5px`). FON's backdrop tint is not strictly neutral; adapt if later used in Tap.
+- Info copy reuses `create-info-constraints-copy` for vertical layout and `create-review-section-label` for headings/labels.
+- Dialog scrollbars are visually hidden while scrolling remains enabled.
+- FON has hover/focus/touch-specific behavior and an animated info title. These are observed implementation choices, not automatic requirements for Tap. Any future adaptation must still support keyboard operation, explicit labels, focus handling, and touch interaction.
+
+## Motion
+
+- Cards enter with a small translation/scale and fade over roughly `520ms`.
+- Card border/shadow/transform changes generally use `220ms` transitions.
+- Shell width transitions use `420ms ease`.
+- Dialog reveal/hide animations use roughly `620ms`, with a small vertical shift and scale.
+- FON includes reduced-motion overrides for several surfaces and shell transitions. Preserve reduced-motion support if borrowing those effects; do not assume every reference animation already has an override.
+
+## CSS organization and source map
+
+FON's `app/globals.css` imports Tailwind, base styles, shared animations, then feature styles. Class names are component-oriented with state suffixes, such as `.wallet-info-modal-closing` and `.campaign-action-active`.
+
+| Reference file, relative to `../freightonnervos/frontend/` | What to inspect |
+| --- | --- |
+| `AGENTS.md` | Local implementation conventions |
+| `app/styles/README.md` | Organization, naming, responsive shell guidance |
+| `app/styles/base.css` | Theme tokens, body font, base utilities |
+| `app/layout.tsx` | Configured font variables |
+| `app/styles/campaign.css` | Shell widths, cards, actions, responsive behavior |
+| `app/styles/header.css` | Header info control, info dialogs |
+| `app/styles/wallet.css` | Outlined wallet button and details surfaces |
+| `app/styles/create-modal.css` | Dialogs, confirmation buttons, grouped controls |
+| `app/styles/create-review.css` | Section labels and review typography |
+| `app/styles/profile.css` | Centered profile shell and content grids |
+| `app/styles/animations.css` | Shared keyframes, including colored status effects |
+| `app/_components/AppShellHeader.tsx` | Header composition and interaction wiring |
+| `app/_components/FreightInfoModal.tsx` | Shared info-dialog structure |
+| `app/_components/CampaignCardSurface.tsx` | Card composition |
+
+## Handoff boundary
+
+The research is complete. No FON code was changed. The subsequent targeted header/shell update is documented above. Use this context for future authorized changes, retain Tap's implemented wallet behavior and accurate treasury availability status, and preserve its monochrome/no-sidebar decisions. Verify desktop and phone layouts. Do not copy the entire FON stylesheet or import unrelated product behavior.
+
+## Redaction header glyph
+
+The user requested the font from Drips’ headline for a lowercase white `i` centered on the left end-cap circle. Drips aliases it as “Redaction 50” but serves `Redaction_35-Italic.woff2`. Tap self-hosts that exact file in `public/fonts/redaction/`, with the upstream SIL OFL license alongside it. Source: https://www.drips.network/fonts/redaction/Redaction_35-Italic.woff2 ; license: https://github.com/jeremymickel/Redaction/blob/main/OFL.txt .
+
+`--header-height` controls both the bar and a square glyph slot, placing its center exactly one radius from the left edge. Font size is 60% of height (37.44px desktop, 29.52px mobile); cap-to-baseline text trimming optically centers the glyph. Font family is scoped to `.header-mark > span`; other typography remains unchanged. Browser checks confirmed the local font loads and the slot center matches the end-cap center on desktop and phone.
+
+## Expanding header interaction
+
+The user requested Drips-style per-element hover expansion, initially using FON motion, then explicitly switching to Drips motion, with the `i` content exactly `tap: treasury allowance protocol`. `src/Header.tsx` owns the active-item state (`about` for now). Hovering the glyph opens it; moving into its content keeps it open; leaving the header closes it. Keyboard focus opens it, Escape closes it, and focus leaving the header closes it. Click/tap toggles it; outside pointer presses dismiss it. The button exposes `aria-expanded` and `aria-controls`; closed content is inert and hidden from accessibility APIs.
+
+The floating header expands as one continuous black surface, using a 0fr-to-1fr grid reveal with Drips-style 300ms cubic-out timing (`cubic-bezier(.333333, 1, .666667, 1)`). The user explicitly replaced the initial FON 620ms transition. Content stays stationary: no translation or scaling. A brief opening fade and late closing fade accompany the vertical reveal. The top row and glyph stay in place. Its corner radius stays half the collapsed bar height; it therefore remains rounded without becoming an ellipse when open. The header is absolutely positioned inside a reserved-height wrapper so expansion overlays the content rather than shifting the page. Reduced-motion preference disables the reveal transitions.
+
+Reference inspection: https://www.drips.network/ . Its desktop Solutions hover expands the header itself to reveal navigation content. This was confirmed in a hydrated browser, rather than inferred solely from the static HTML. FON timing was read from `app/styles/header.css` in the reference repo. No extra header items have been added; future items should select their own content within this shared expansion surface.
+
+Browser coverage is in `e2e/header.spec.ts`: hover into content, collapse, stable page layout, keyboard operation, touch/outside dismissal, and reduced motion.
+
+Drips transition verification: browser animation samples showed its menu height animates over 300ms, reaches 87.5% of its expanded height halfway through opening, and retains 12.5% halfway through closing: cubic-out interpolation. Tap uses the equivalent CSS curve for the reveal and a short CSS opacity approximation. The header dimensions, hover behavior, keyboard/touch operation, and page position are preserved.
+
+The user subsequently halved header-content vertical padding to 4px top / 15px bottom (horizontal padding unchanged). Expansion also fades in a viewport-wide 4px backdrop blur over 300ms, matching Drips. The header stays above that blur and remains sharp. The decorative backdrop is pointer-transparent so it cannot block underlying controls or outside dismissal. Reduced motion disables its transition too.
+
+Latest header refinement: all controls in `.header-top` underline on hover and keyboard focus (1px stroke). Content padding was halved again to 2px top / 7.5px bottom. Its font size is 75% of the former responsive size: `clamp(12px, 1.35vw, 18px)`. Content uses the smooth base **Redaction Italic** at its real regular weight 400, from `https://github.com/jeremymickel/Redaction/blob/main/fonts/webfonts/Redaction-Italic.woff2`, self-hosted alongside the existing license. This stays within the same typeface family while removing the 35 variant’s pixel degradation for a lighter, smoother appearance. The `i` glyph retains Redaction 35 Italic.
+
+Content left alignment now follows the `i` glyph’s left edge, not its square hit area or center: `padding-left: calc(var(--header-height) * .416)`. This derives from the centered Redaction 35 Italic `i` advance of .28em at a font size of .6 × header height, and scales with the mobile header. Other padding is unchanged.
+
+The info content now has a `.header-content-row` containing the existing description on the left and a separate `.header-socials` div on the right. Both share Redaction Italic typography. “discord” is plain inactive text; “github” opens `https://github.com/Birdmannn/tap` in a new tab, derived from this repository’s origin remote. Both underline on hover; GitHub also underlines on keyboard focus. The row wraps if necessary on narrow screens, with socials staying right-aligned. Spacing/alignment rules now live on `.header-content-row`.
+
+The far-right header control now uses Lucide React’s `LogIn` icon for Connect wallet, in a square hit area matching the left `i` end-cap slot. SVG size is .6 × header height with stroke width 2.5. It is white and gains an underline on hover/focus. Hover/focus/click selects the shared wallet panel, currently labeled “connect wallet: coming soon”; no wallet integration or fake connection state is implemented. The about panel and socials remain associated only with the `i` control.
+
+The login control has an additional right margin of `.19325 × header height` to optically match its visible stroked SVG edge to the Redaction `i` visible left inset. Equal square button slots alone did not produce equal visible spacing because the glyph and SVG have different internal whitespace. The adjustment scales with desktop/mobile header height.
+
+Latest correction: Connect wallet no longer has any disclosure content. Hovering, focusing, or clicking it collapses the existing info panel; it does not expand the header or show a coming-soon message. Its label, icon, spacing, and underline remain. Real wallet connection is still unimplemented. Only the `i` controls `aria-expanded` and the shared info content.
+
+## Fixed, compact-on-scroll header
+
+Connect wallet now has the native tooltip `connect wallet`. The header is fixed at its existing desktop/mobile top inset (26px / 20.5px). After 24px of page scroll it compacts horizontally to two icon slots plus the existing optical login inset, centered on the viewport. Its height becomes 75% of the base height (46.8px desktop / 36.9px mobile), with glyph, SVG, padding, and radius scaling through the animated registered `--header-height` property. The top edge stays fixed; the lower edge moves upward. Width and height share the existing 300ms cubic-out transition; reduced motion disables them.
+
+The reserved `.header-space` retains its full height so main content does not jump. At the page top the shell-wide header is restored. Opening the `i` while scrolled restores shell width for readable content while retaining the shorter icon row; closing returns to the compact capsule. Crossing the compact threshold closes info; incidental small scroll changes while already compact do not dismiss it. `.shell` now exposes `--shell-width` so the fixed header stays aligned with the responsive shell.
+
+Desktop/mobile scroll tests verify top-edge stability, 25% height reduction, compact width, nonoverlapping icons, readable expansion, unchanged document layout, and restoration at the page top.
+
+## Real JoyID connection (supersedes earlier demo/placeholder notes)
+
+The user explicitly requested going live without demo behavior and implementing JoyID. `src/wallet.ts` initializes `@joyid/ckb` with Tap metadata and defaults to CKB mainnet (`https://app.joy.id`); `VITE_CKB_NETWORK=testnet` explicitly selects testnet. Login calls the SDK directly inside the user click, before asynchronous work, to preserve popup permission in Safari. Pending state disables duplicate connections; returned addresses are checked for network and checksum. No persisted address is treated as a live connection.
+
+`Header` receives the wallet state from `App`. The right icon becomes a loading indicator during connection and LogOut when connected; click then disconnects. Hover still has no wallet panel. The tooltip updates to disconnect wallet when connected. The rest of the header design is preserved. `App` shows a wallet connection/status card and the actual address with copy/explorer/disconnect controls. The old simulated planner and balances are no longer rendered or restored. Treasury creation is disabled until its actual integration exists. No real wallet signing or payment actions are exposed.
+
+Historical demo references elsewhere in this document describe earlier design work; this section and README describe current runtime behavior.
+
+## Approved font hierarchy and valve logo direction
+
+The user selected three font roles: primary **Manrope** (the existing “Your income, on your terms.” heading), secondary **Redaction 35 Italic** (the `i`), tertiary smooth **Redaction Italic** (header content). Manrope now replaces DM Sans in the base font and remaining ancillary styling; the two Redaction roles are preserved.
+
+New logo direction: solid black, smooth and round like droplets, resembling a cross-section of a tap handle/valve. A generated concept is for visual review before reconstruction and placement; do not automatically replace the header `i` or favicon. Earlier green exploration sheets are historical and do not override the monochrome requirement.
+
+Latest logo direction supersedes the four-arm concept: use the right-hand valve controller in the user's screenshot, with exactly three smooth rounded arms, viewed straight from the front and rotated approximately 30 degrees counterclockwise. Solid black. Review image and generation prompt: `design/logo/tap-three-arm-valve-concept.png` and adjacent `.md`. Not yet reconstructed or placed in the UI.
+
+## Approved logo implementation
+
+The user approved the three-arm valve logo and requested transparent black and white variants throughout the app. Current assets: `public/brand/tap-black.png` (transparent raster from the approved reference) and `public/brand/tap-white.svg` (self-contained SVG wrapping the same raster alpha mask with white RGB). The white SVG is not a traced vector; both variants have identical silhouettes and alpha, verified pixel-for-pixel in-browser. No white-background rectangle or black-background rectangle is part of either asset. Generated white raster attempts had noisy edges and were discarded.
+
+The white logo is now a centered home link in the black header. The `i` and wallet controls retain their separate functions. Compact width accommodates three slots (`3.19325 × header height`); fixed top position and 25% vertical shrink remain. The black logo is used in the light footer and JoyID app metadata. Browser favicon selects black for the default/light theme and white for dark theme. `public/favicon.svg` also contains the approved white logo, replacing the former italic t. Brand notes and the image generation prompt are in `design/logo/approved-logo.md`.
+
+## Latest logo placement correction
+
+User explicitly requested no logo in the header and the black logo immediately before “Your income,”. The black mark is now inline at the start of the main h1; header and footer logo placements have been removed. Compact header width returns to two controls (`2.19325 × header height`). The white asset is retained for future use but is not currently referenced by the app. Favicon and JoyID metadata use black. This supersedes the preceding placement notes.
+
+The user subsequently requested restoring the footer logo: the black mark is again beside “Tap · Treasury Allowance Protocol” in the footer, in addition to its placement before “Your income,”. The header remains logo-free.
+
+Body logo motion: `.heading-logo` rotates clockwise one full turn over 1.5 seconds, using cubic-out-style deceleration (`cubic-bezier(.16, 1, .3, 1)`), then holds its default orientation for 2 seconds. A 3.5-second infinite keyframe cycle splits at 42.857142857%. The footer logo stays still. Reduced-motion preference disables this animation.
+
+Body-logo rotation axis corrected: the 1254×1254 asset canvas center is (627,627), but a circle fitted to the exposed central hub outline places the hub around (587.24,631.23), radius 184.53px. `.heading-logo` therefore uses `transform-origin: 46.83% 50.34%`, rather than `center`. This keeps the central hub stationary while the arms rotate.
+
+## Homepage “what?” and “how?” guide
+
+The user requested redesigning only the content after the existing “Turn contract earnings…” subtitle, not the whole homepage. The hero, spinning hub-centered logo, header, and shell are retained. `src/HomeGuide.tsx` replaces the former two introductory cards with two semantic ordered lists: six “what?” capability cards and six “how?” journey cards. Copy is written in plain language. A compact availability note distinguishes the working JoyID connection from treasury/payments still in development; advances/raises are explicitly future scope. There are no simulated transactions.
+
+Each row has an external number in secondary Redaction 35 Italic, a fine connector, and a rounded card. Odd rows: number → connector → card. Even rows: card → connector → number. The ordering is kept on phones, with smaller number and connector columns. Numbers restart at 01 in each section; semantic ordered lists retain reading order, with decorative numerals hidden from assistive technology. Cards have focusable articles with heading labels, subtle hover/focus lift and border changes, and a small numeral rotation. Reduced motion removes transformations/transitions. Primary Manrope handles readable card text; tertiary smooth Redaction Italic handles “what?”, “how?”, and the closing line.
+
+The first “how?” card hosts the existing live JoyID controls, address, copy, explorer link, disconnect, and error/pending state. It does not duplicate the login control in a separate homepage section. Browser tests cover desktop/phone alternating geometry, keyboard focus, reduced motion, overflow, and actual SDK protocol handling with test-only fixtures. Wallet test fixtures respect the app’s selected network.
