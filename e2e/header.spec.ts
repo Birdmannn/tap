@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 test('header expands on hover, stays open over its content, and overlays the page', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   const header = page.locator('.app-header')
   const trigger = page.getByRole('button', { name: 'About Tap' })
   const content = page.getByText('tap: treasury allowance protocol', { exact: true })
@@ -22,7 +22,7 @@ test('header expands on hover, stays open over its content, and overlays the pag
 })
 
 test('keyboard focus reveals content and Escape closes it', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   const trigger = page.getByRole('button', { name: 'About Tap' })
   await page.keyboard.press('Tab')
   await expect(trigger).toBeFocused()
@@ -48,7 +48,7 @@ test('keyboard focus reveals content and Escape closes it', async ({ page }) => 
 test('touch toggles the disclosure and reduced motion removes transitions', async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
   const page = await context.newPage()
-  await page.goto('/')
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
   const trigger = page.getByRole('button', { name: 'About Tap' })
   await trigger.tap()
   await expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -65,7 +65,7 @@ test('touch toggles the disclosure and reduced motion removes transitions', asyn
 for (const width of [1440, 390]) {
   test(`header stays fixed and compacts around usable icons at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 500 })
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
     const header = page.locator('.app-header')
     const login = page.getByRole('button', { name: 'Connect wallet', exact: true })
     const about = page.getByRole('button', { name: 'About Tap' })

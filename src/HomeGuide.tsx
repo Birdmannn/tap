@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Wallet } from './wallet'
-import { explorerURL, network } from './wallet'
-import { useState } from 'react'
+import SalaryFlow from './SalaryFlow'
+import WalletControls from './WalletControls'
 
 type GuideItem = { title: string; description: string; content?: ReactNode }
 
@@ -26,31 +26,13 @@ function GuideSection({ id, title, introduction, items }: { id: string; title: s
 }
 
 export default function HomeGuide({ wallet }: { wallet: Wallet }) {
-  const [copyStatus, setCopyStatus] = useState('')
-  async function copyAddress() {
-    if (!wallet.address) return
-    try { await navigator.clipboard.writeText(wallet.address); setCopyStatus('Address copied.') }
-    catch { setCopyStatus('Copy failed. Select and copy the address below.') }
-  }
-  const walletControls = <div className="guide-wallet">
-    {wallet.address ? <>
-      <div className="guide-connection-state"><span aria-hidden="true" />Connected with JoyID · CKB {network}</div>
-      <label className="wallet-address-label">Your wallet address<span className="wallet-address" data-testid="wallet-address">{wallet.address}</span></label>
-      <div className="wallet-actions">
-        <button className="secondary" onClick={() => void copyAddress()}>Copy address</button>
-        <a className="secondary" href={`${explorerURL}/address/${wallet.address}`} target="_blank" rel="noopener noreferrer">View on explorer ↗</a>
-        <button className="secondary" onClick={() => { wallet.disconnect(); setCopyStatus('') }}>Disconnect</button>
-      </div>
-      {copyStatus && <p role="status" className="hint">{copyStatus}</p>}
-    </> : <button className="primary" disabled={wallet.connecting} onClick={() => void wallet.connectWallet()}>{wallet.connecting ? 'Connecting to JoyID…' : 'Connect with JoyID'}</button>}
-    {wallet.error && <p role="alert" className="error">{wallet.error}</p>}
-    {wallet.connecting && <p role="status" className="hint">Finish connecting in the JoyID window.</p>}
-  </div>
-
   return <div className="home-guide">
     <div className="guide-identity" aria-label="Tap — Treasury Allowance Protocol">
-      <span className="guide-wordmark">tap</span>
-      <span className="guide-protocol-name">Treasury Allowance Protocol</span>
+      <div className="guide-identity-name">
+        <span className="guide-wordmark">tap</span>
+        <span className="guide-protocol-name">Treasury Allowance Protocol</span>
+      </div>
+      <SalaryFlow />
     </div>
     <GuideSection id="what" title="what?" introduction="One big payment. A little money to live on, regularly." items={[
       { title: 'A place for your work payments.', description: 'Give your client your own Tap payment address. They send your earnings there, ready for your salary.' },
@@ -61,7 +43,7 @@ export default function HomeGuide({ wallet }: { wallet: Wallet }) {
       { title: 'Ask for extra when life changes.', description: 'A later feature will let you request an advance on your salary or a raise. Clear rules will decide what your remaining money can support. An advance uses money you have set aside. You pay it back, with interest, from later salary.' },
     ]} />
     <GuideSection id="how" title="how?" introduction="This is the journey, from your first payment to your everyday spending." items={[
-      { title: 'Connect your wallet.', description: 'A wallet is where you hold and approve payments with your digital money. Use JoyID to connect yours to Tap. Connecting does not move any money.', content: walletControls },
+      { title: 'Connect your wallet.', description: 'A wallet is where you hold and approve payments with your digital money. Use JoyID to connect yours to Tap. Connecting does not move any money.', content: <WalletControls wallet={wallet} /> },
       { title: 'Choose your payday.', description: 'Set how much you want to pay yourself and how often it arrives. Check the plan before you agree to set your money aside.' },
       { title: 'Share your Tap address.', description: 'Your plan gets its own payment address. Copy it and send it to your client, just as you would share payment details. This is separate from your personal wallet address.' },
       { title: 'Let your client pay you.', description: 'Your client sends the agreed payment to that address. Tap waits until it is confirmed, then shows the money received and how long your plan can last.' },

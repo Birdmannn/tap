@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test'
 for (const width of [1440, 390]) {
   test(`homepage guide alternates external numbers without overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { name: 'what?', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'how?', exact: true })).toHaveCount(1)
     const sections = page.locator('.guide-section')

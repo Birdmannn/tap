@@ -11,24 +11,25 @@ npm install
 npm run dev
 ```
 
-JoyID uses **CKB mainnet by default**. Optional configuration:
+JoyID uses **CKB testnet by default**. Optional configuration:
 
 ```sh
 cp .env.example .env.local
 ```
 
-Set `VITE_CKB_NETWORK=mainnet` or `testnet`, then restart Vite. Unknown values fail rather than silently choosing a network. A production build embeds the selected network; rebuild to change it. Deploy over HTTPS for browser passkey support. The application must permit JoyID popup windows. No API keys are required for connection.
+Set `VITE_CKB_NETWORK=mainnet` or `testnet`, then restart Vite. Optionally configure a trusted public `VITE_CKB_RPC_URL` for the CCC client. Unknown values fail rather than silently choosing a network. A production build embeds the selected network; rebuild to change it. Deploy over HTTPS for browser passkey support. The application must permit JoyID popup windows. Configure production hosting to serve `index.html` for `/wallet` so direct visits and reloads reach the app. No API keys are required for connection.
 
 ## Implemented
 
-- Real `@joyid/ckb` authentication popup opened directly from the login icon or Connect with JoyID button.
+- JoyID-only CCC `JoyId.CkbSigner` connection, using the same signer implementation as FON. The popup starts directly from the login icon or Connect with JoyID button.
 - Explicit mainnet/testnet JoyID endpoints and metadata.
+- Successful connections navigate to `/wallet`. Connected users get wallet and home (circle-question-mark) icons before logout, with the current page underlined. Each page remembers its own scroll position across icon switches, browser back/forward, and reloads in the same tab. Direct wallet reloads are supported; disconnected wallet visits return home.
 - Address network and checksum validation before displaying a connected wallet.
 - Address display, copy, explorer link, disconnect, pending state, duplicate-attempt protection, and readable connection/cancellation errors.
-- Responsive monochrome header, hover info panel, blurred backdrop, tooltip, and fixed compact-on-scroll behavior.
+- Responsive monochrome header, hover info panel, blurred backdrop, tooltip, and fixed compact-on-scroll behavior. Compact sizing persists across navigation and returns after toast expiry; deliberate scrolling resumes normal sizing.
 - Plain-language “what?” and “how?” homepage guides with alternating external numbering, keyboard-focusable cards, subtle motion, and a real JoyID connection in the first usage step. Planned capabilities are distinguished from features available today.
 
-The application uses the actual JoyID SDK; it contains no mocked wallet responses or simulated treasury controls. Legacy demo localStorage data is ignored. The connection is held in memory: reloading requires reconnecting. Disconnect clears Tap's local connection; it does not delete or log out the user's JoyID account.
+The application uses the actual CCC JoyID signer; it contains no mocked wallet responses or simulated treasury controls. Legacy demo localStorage data is ignored. CCC saves network-specific public connection metadata under `tap.joyid.connections.v1` and restores it on reload. Disconnect clears that signer connection; it does not delete or log out the user's JoyID account. Invalid saved metadata is discarded. Pending, success, error, disconnect, and copy feedback appears inside the expanding “i” header panel, below its permanent protocol line. Completed messages are lowercase and clear and collapse the header after at least 3 seconds (50 ms per character); pending connection feedback stays until the attempt finishes.
 
 A client wallet connection is not a server-authenticated account session. Future protected server operations must verify fresh signed challenges and authorize actions server-side; a submitted address alone is insufficient.
 
@@ -52,7 +53,7 @@ Browser tests use an isolated JoyID protocol fixture at the wallet origin to exe
 
 Header tests cover hover, keyboard and touch interaction, reduced motion, and desktop/mobile scrolling. `TAP_BROWSER_EXECUTABLE` can point to an existing Chromium executable for tests. Stop an existing Vite process before the test runner starts its own server.
 
-The installed JoyID SDK brings transitive `elliptic` low-severity audit advisories. No private-key generation or elliptic signing is used by this connection flow; follow upstream updates rather than force-downgrading the SDK.
+The installed JoyID SDK brings transitive `elliptic` low-severity audit advisories. No private-key generation or elliptic signing is used by this connection flow; follow upstream updates rather than force-downgrading the SDK. The ethers WebSocket dependency is constrained to a patched compatible 8.x release.
 
 ## Next milestones
 
@@ -62,4 +63,6 @@ The installed JoyID SDK brings transitive `elliptic` low-severity audit advisori
 
 See [STYLING.md](STYLING.md) for design context and [FURTHER.md](FURTHER.md) for the product discussion.
 
-SDK reference: https://docs.joyid.dev/guide/ckb/connect
+Integration comparison and verification: [WALLET.md](WALLET.md).
+
+CCC JoyID reference: https://docs.ckbccc.com/en/docs/packages/wallet-integrations/joy-id
