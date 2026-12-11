@@ -459,6 +459,9 @@ footer { background: #000; padding-inline: 24px; }
 
 /* Setup grows out of the floating header and joins the lifted footer. */
 .header-setup-surface { display: none; }
+.header-setup-motion,
+.header-setup-motion .header-reveal,
+.header-setup-motion .header-content { transition: none !important; }
 .shell { --setup-bottom: 24px; }
 .app-header-setup {
   --header-height: var(--header-base-height);

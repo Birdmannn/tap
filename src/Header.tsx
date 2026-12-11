@@ -16,17 +16,56 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address)
   const expanded = setupOpen || activeItem !== null || hasFeedback
   const lastHeaderRect = useRef<DOMRect | null>(null)
+  const lastFooterRect = useRef<DOMRect | null>(null)
+  const lastIconHeight = useRef('62.4px')
   const setupAnimation = useRef<Animation | null>(null)
+  const footerAnimation = useRef<Animation | null>(null)
+  const motionTarget = useRef<DOMRect | null>(null)
+  const motionDirection = useRef<'opening' | 'closing' | null>(null)
   const previousSetupOpen = useRef(false)
 
   useLayoutEffect(() => {
     const header = headerRef.current
     if (!header) return
-    const observer = new ResizeObserver(() => { lastHeaderRect.current = header.getBoundingClientRect() })
-    if (!lastHeaderRect.current) lastHeaderRect.current = header.getBoundingClientRect()
+    const record = () => {
+      lastHeaderRect.current = header.getBoundingClientRect()
+      lastIconHeight.current = getComputedStyle(header).getPropertyValue('--header-height').trim()
+      const footer = header.closest('.shell')?.querySelector('footer')
+      if (footer) lastFooterRect.current = footer.getBoundingClientRect()
+    }
+    const observer = new ResizeObserver(record)
+    record()
     observer.observe(header)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      setupAnimation.current?.cancel()
+      footerAnimation.current?.cancel()
+    }
   }, [])
+
+  useLayoutEffect(() => {
+    if (!setupOpen) return
+    const shell = headerRef.current?.closest<HTMLElement>('.shell')
+    const footer = shell?.querySelector('footer')
+    if (!shell || !footer) return
+    const measure = () => {
+      shell.style.setProperty('--setup-footer-height', `${footer.getBoundingClientRect().height}px`)
+      shell.style.setProperty('--setup-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(footer)
+    window.visualViewport?.addEventListener('resize', measure)
+    window.addEventListener('resize', measure)
+    const previousOverflow = document.documentElement.style.overflow
+    document.documentElement.style.overflow = 'hidden'
+    return () => {
+      observer.disconnect()
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.removeEventListener('resize', measure)
+      document.documentElement.style.overflow = previousOverflow
+    }
+  }, [setupOpen])
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -35,49 +74,58 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     if (!header || !shell || !footer) return
     const wasSetupOpen = previousSetupOpen.current
     previousSetupOpen.current = setupOpen
-    const previous = lastHeaderRect.current
+    const retargetClose = !setupOpen && motionDirection.current === 'closing' && setupAnimation.current?.playState === 'running'
+    if (setupOpen === wasSetupOpen && !retargetClose) return
+
+    const previous = lastHeaderRect.current ?? header.getBoundingClientRect()
+    const previousFooter = lastFooterRect.current
+    const previousIconHeight = lastIconHeight.current
     setupAnimation.current?.cancel()
-    let observer: ResizeObserver | undefined
-    let previousOverflow: string | undefined
-    const measure = () => {
-      shell.style.setProperty('--setup-footer-height', `${footer.getBoundingClientRect().height}px`)
-      shell.style.setProperty('--setup-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
+    footerAnimation.current?.cancel()
+    // Measure the destination with CSS transitions disabled. Otherwise a CSS
+    // width/grid transition can finish underneath WAAPI, causing an end jump.
+    header.classList.add('header-setup-motion')
+    const target = header.getBoundingClientRect()
+    const targetStyles = getComputedStyle(header)
+    const targetIconHeight = targetStyles.getPropertyValue('--header-height').trim()
+    const targetRadius = targetStyles.borderRadius
+    motionTarget.current = target
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      header.classList.remove('header-setup-motion')
+      motionDirection.current = null
+      setupAnimation.current = null
+      return
     }
-    if (setupOpen) {
-      measure()
-      observer = new ResizeObserver(measure)
-      observer.observe(footer)
-      window.visualViewport?.addEventListener('resize', measure)
-      window.addEventListener('resize', measure)
-      previousOverflow = document.documentElement.style.overflow
-      document.documentElement.style.overflow = 'hidden'
+
+    const introHeight = header.querySelector('.header-top')!.getBoundingClientRect().height + header.querySelector('.header-content-row')!.getBoundingClientRect().height
+    const startingHeight = setupOpen ? Math.min(previous.height, introHeight) : previous.height
+    motionDirection.current = setupOpen ? 'opening' : 'closing'
+    const animation = header.animate(setupOpen ? [
+      { height: `${startingHeight}px`, width: `${previous.width}px`, '--header-height': previousIconHeight, borderRadius: `${startingHeight / 2}px`, offset: 0 },
+      { height: `${introHeight}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: '38px', offset: .28 },
+      { height: `${target.height}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: targetRadius, offset: 1 },
+    ] : [
+      { height: `${previous.height}px`, width: `${previous.width}px`, '--header-height': previousIconHeight, borderRadius: `${parseFloat(previousIconHeight) / 2}px ${parseFloat(previousIconHeight) / 2}px 0 0` },
+      { height: `${target.height}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: targetRadius },
+    ], { duration: setupOpen ? 1050 : 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+    setupAnimation.current = animation
+    void animation.finished.then(() => {
+      if (setupAnimation.current !== animation) return
+      header.classList.remove('header-setup-motion')
+      setupAnimation.current = null
+      motionDirection.current = null
+      lastHeaderRect.current = header.getBoundingClientRect()
+      lastIconHeight.current = getComputedStyle(header).getPropertyValue('--header-height').trim()
+    }).catch(() => {})
+
+    if (!setupOpen && previousFooter) {
+      const destination = footer.getBoundingClientRect()
+      footerAnimation.current = footer.animate([
+        { transform: `translate(${previousFooter.x - destination.x}px, ${previousFooter.y - destination.y}px) scale(${previousFooter.width / destination.width}, ${previousFooter.height / destination.height})`, borderRadius: '0 0 28px 28px', transformOrigin: '0 0' },
+        { transform: 'translate(0, 0) scale(1)', borderRadius: getComputedStyle(footer).borderRadius, transformOrigin: '0 0' },
+      ], { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
     }
-    if (previous && (setupOpen || wasSetupOpen) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      const target = header.getBoundingClientRect()
-      const introHeight = header.querySelector('.header-top')!.getBoundingClientRect().height + header.querySelector('.header-content-row')!.getBoundingClientRect().height
-      setupAnimation.current = header.animate(setupOpen ? [
-        { height: `${Math.min(previous.height, introHeight)}px`, width: `${previous.width}px`, borderBottomLeftRadius: `${Math.min(previous.height, introHeight) / 2}px`, borderBottomRightRadius: `${Math.min(previous.height, introHeight) / 2}px`, offset: 0 },
-        { height: `${introHeight}px`, width: `${target.width}px`, borderBottomLeftRadius: '38px', borderBottomRightRadius: '38px', offset: .28 },
-        { height: `${target.height}px`, width: `${target.width}px`, borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px', offset: 1 },
-      ] : [
-        { height: `${previous.height}px`, width: `${previous.width}px`, borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px' },
-        { height: `${target.height}px`, width: `${target.width}px`, borderBottomLeftRadius: `${target.height / 2}px`, borderBottomRightRadius: `${target.height / 2}px` },
-      ], { duration: setupOpen ? 1050 : 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
-      if (!setupOpen && wasSetupOpen) {
-        const bottom = getComputedStyle(shell).getPropertyValue('--setup-bottom').trim() || '24px'
-        footer.animate([
-          { transform: `translateY(-${bottom})`, borderRadius: '0 0 28px 28px' },
-          { transform: 'translateY(0)', borderRadius: '0' },
-        ], { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
-      }
-    }
-    return () => {
-      observer?.disconnect()
-      window.visualViewport?.removeEventListener('resize', measure)
-      window.removeEventListener('resize', measure)
-      if (previousOverflow !== undefined) document.documentElement.style.overflow = previousOverflow
-    }
-  }, [setupOpen])
+  }, [setupOpen, compact, expanded])
 
   useLayoutEffect(() => {
     if (!isWalletPath(pathname) || setupOpen) return
@@ -88,7 +136,9 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     // while the header resizes or reveals a notification.
     let disposed = false
     const measure = () => {
-      if (!disposed && setupAnimation.current?.playState !== 'running') space.style.setProperty('--header-rendered-height', `${header.getBoundingClientRect().height}px`)
+      if (disposed) return
+      const height = setupAnimation.current?.playState === 'running' ? motionTarget.current?.height : header.getBoundingClientRect().height
+      if (height !== undefined) space.style.setProperty('--header-rendered-height', `${height}px`)
     }
     measure()
     void setupAnimation.current?.finished.then(measure).catch(() => {})
@@ -109,7 +159,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   function followLink(event: MouseEvent<HTMLAnchorElement>, path: AppPath) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    setActiveItem(null)
+    closePanel()
     onNavigate(path)
   }
 
@@ -119,6 +169,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     let scrollIntent = false
     let scrollFrame = 0
     const onScroll = () => {
+      if (headerRef.current?.classList.contains('app-header-setup')) return
       // Route changes reset/clamp scroll, especially on the shorter wallet page.
       // Top-of-page momentum must not expand a preserved compact header.
       const nextCompact = window.scrollY > 24
@@ -137,6 +188,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
       setActiveItem(null)
     }
     const resumeScroll = () => {
+      if (headerRef.current?.classList.contains('app-header-setup')) return
       scrollIntent = true
       if (window.scrollY > 24) preserveCompact = false
       window.cancelAnimationFrame(scrollFrame)
@@ -172,11 +224,15 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     const closeOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !headerRef.current?.contains(event.target)) {
         setActiveItem(null)
+        if (setupOpen) {
+          setHiddenFeedback(wallet.feedbackId)
+          onNavigate('/wallet')
+        }
       }
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [])
+  }, [setupOpen, onNavigate, wallet.feedbackId])
 
   return <div className="header-space">
     <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true" />

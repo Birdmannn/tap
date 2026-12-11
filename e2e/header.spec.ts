@@ -64,6 +64,8 @@ test('touch toggles the disclosure and reduced motion removes transitions', asyn
 
 for (const width of [1440, 390]) {
   test(`header stays fixed and compacts around usable icons at ${width}px`, async ({ page }) => {
+    // Keep external font loading from pausing the browser's animation timeline.
+    await page.route('https://fonts.googleapis.com/**', route => route.abort())
     await page.setViewportSize({ width, height: 500 })
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     const header = page.locator('.app-header')

@@ -5,6 +5,8 @@ import { ccc } from '@ckb-ccc/core'
 import { JoyId } from '@ckb-ccc/joy-id'
 import Header from '../../src/Header'
 import TreasuryWorkspace from '../../src/TreasuryWorkspace'
+import HomeGuide from '../../src/HomeGuide'
+import { isWalletPath, usePageScroll } from '../../src/navigation'
 import type { AppPath } from '../../src/navigation'
 import type { Wallet } from '../../src/wallet'
 import { decodePlan, parseAmount, treasuryLock } from '../../src/treasury'
@@ -114,6 +116,7 @@ export function Harness() {
     setPathname(path)
   }
   const [address, setAddress] = useState<string | null>(ownerAddress)
+  usePageScroll(pathname, Boolean(address))
   const [notice, setNotice] = useState('')
   const [noticeTone, setNoticeTone] = useState<Wallet['noticeTone']>('success')
   const [error, setError] = useState('')
@@ -128,6 +131,6 @@ export function Harness() {
     dismissFeedback,
     notify: (message, kind = 'notice') => { setNotice(kind !== 'error' ? message : ''); setNoticeTone(kind === 'info' ? 'info' : 'success'); setError(kind === 'error' ? message : ''); setFeedbackId(id => id + 1) },
   }
-  return <div className={`shell shell-wallet${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} onNavigate={onNavigate} /><main>{address ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <p>Disconnected</p>}<footer>Tap</footer></main></div>
+  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} onNavigate={onNavigate} /><main>{address ? (isWalletPath(pathname) ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
 }
 createRoot(document.getElementById('root')!).render(<Harness />)
