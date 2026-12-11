@@ -53,3 +53,10 @@ Dependencies: the compatible ethers `ws` override removes its high-severity advi
 ### Connected navigation
 
 Fresh successful connection returns the validated address to `App`, which navigates to `/wallet`. Saved connections restore on that route before the disconnected-route fallback runs. The wallet controls are shared with the homepage. The connected header links to `/wallet` and `/` (question-mark icon) and keeps the active icon underlined. Disconnect returns a wallet visitor home; the shared header keeps the amber disconnection toast through the route change. Browser routing does not add server authentication or transaction approval.
+
+
+### Treasury signing
+
+`treasury.ts` prepares state/return transactions through the retained CCC JoyID signer, including fee estimates and sub-key proofs. `treasurySigning.ts` opens the CCC advanced JoyID popup synchronously from the final approval click with the same raw-transaction payload used by CCC, after all RPC preparation is complete. Its returned raw transaction must match the reviewed hash and include the JoyID group approval before submission. Proxy inputs can legitimately have no witnesses. Pending signed bytes are stored per transaction hash and scoped to wallet/network before submission; retries reuse those bytes.
+
+The public client defaults to the SDK's public HTTPS endpoint rather than starting with WebSocket. `VITE_CKB_RPC_URL` still overrides it. This supports regular browser RPC requests and keeps signing independent of connection metadata. Treasury setup currently accepts only JoyID on CKB testnet; mainnet creation is not enabled while salary enforcement is deferred. See `TREASURY.md` for the ownership model, future enforcement requirement and verification limits.

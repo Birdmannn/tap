@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
-export type AppPath = '/' | '/wallet'
+export type AppPath = '/' | '/wallet' | '/wallet/setup'
+
+export function isWalletPath(pathname: string) { return pathname === '/wallet' || pathname === '/wallet/setup' }
 
 function subscribe(onChange: () => void) {
   window.addEventListener('popstate', onChange)
@@ -22,7 +24,7 @@ export function usePageScroll(pathname: string, ready: boolean) {
   useLayoutEffect(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(scrollStorageKey) ?? '{}')
-      for (const path of ['/', '/wallet']) {
+      for (const path of ['/', '/wallet', '/wallet/setup']) {
         const position = saved?.[path]
         if (Number.isFinite(position?.x) && position.x >= 0 && Number.isFinite(position?.y) && position.y >= 0) positions.current[path] = position
       }

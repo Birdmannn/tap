@@ -1,15 +1,33 @@
 import type { Wallet } from './wallet'
 import { network } from './wallet'
 import WalletControls from './WalletControls'
+import { TreasuryContent } from './TreasuryPanel'
+import type { useTreasuries } from './useTreasuries'
+import type { AppPath } from './navigation'
 
-export default function WalletPage({ wallet }: { wallet: Wallet }) {
+export default function WalletPage({ wallet, treasury, onNavigate }: { wallet: Wallet; treasury: ReturnType<typeof useTreasuries>; onNavigate: (path: AppPath) => void }) {
+  const gated = network === 'testnet' && !treasury.accounts.length && !treasury.pending.length
+  const gateState = treasury.loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
   return <>
-    <div className="heading">
-      <div><h1>Your <span className="heading-italic">wallet.</span></h1><p>Your JoyID wallet, connected to Tap.</p></div>
-      <span className="badge">CKB {network.toUpperCase()}</span>
+    <div className={`wallet-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={gated && treasury.loading}>
+      <div className="wallet-content" inert={gated} aria-hidden={gated}>
+        <section className="wallet-page-card" aria-label="Connected wallet"><WalletControls wallet={wallet} /></section>
+        <TreasuryContent wallet={wallet} treasury={treasury} mode="wallet" onNavigate={onNavigate} />
+      </div>
+      {gated && <>
+        <div className="wallet-frost" aria-hidden="true" />
+        <div className="wallet-gate-control">
+          <div className={`wallet-gate-state${gateState === 'loading' ? ' wallet-gate-state-active' : ''}`} aria-hidden={gateState !== 'loading'} inert={gateState !== 'loading'}>
+            <div role="status" aria-label="Loading treasuries"><img className="treasury-loading-logo" src="/brand/tap-black.png" alt="" /><span className="sr-only">Loading treasuries…</span></div>
+          </div>
+          <div className={`wallet-gate-state${gateState === 'retry' ? ' wallet-gate-state-active' : ''}`} aria-hidden={gateState !== 'retry'} inert={gateState !== 'retry'}>
+            <button className="primary" onClick={() => void treasury.refresh()}>retry</button>
+          </div>
+          {gateState === 'commence' && <div className="wallet-gate-state wallet-gate-state-active">
+            <button className="primary wallet-commence" disabled={treasury.busy || treasury.storageError || treasury.recovering} onClick={() => onNavigate('/wallet/setup')}>commence</button>
+          </div>}
+        </div>
+      </>}
     </div>
-    <section className="wallet-page-card" aria-label="Connected wallet">
-      <WalletControls wallet={wallet} />
-    </section>
   </>
 }

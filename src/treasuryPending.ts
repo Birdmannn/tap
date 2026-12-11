@@ -1,0 +1,48 @@
+import { ccc } from '@ckb-ccc/core'
+import { decodePlan, TYPE_ID_CODE_HASH } from './treasury'
+
+export interface PendingTreasury {
+  hash: string
+  owner: string
+  id: string
+  action: 'create' | 'return'
+  transaction: string
+}
+
+export function pendingStoragePrefix(owner: string, client: ccc.Client) { return `tap.treasury.pending.v1:${client.addressPrefix}:${owner}:` }
+
+export function readPending(owner: string, client: ccc.Client): PendingTreasury[] {
+  try {
+    const prefix = pendingStoragePrefix(owner, client)
+    const records: PendingTreasury[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key?.startsWith(prefix)) continue
+      const raw = localStorage.getItem(key)
+      if (!raw) continue
+      const record = JSON.parse(raw) as PendingTreasury
+      if (key !== `${prefix}${record.hash}`) throw new Error('Pending record key mismatch')
+      records.push(record)
+    }
+    if (records.length > 100) throw new Error('Too many pending records')
+    for (const record of records) {
+      if (record.owner !== owner || !['create', 'return'].includes(record.action) || typeof record.transaction !== 'string' || record.transaction.length > 300_000) throw new Error('Invalid pending record')
+      const tx = ccc.Transaction.from(JSON.parse(record.transaction))
+      const state = tx.outputs[0]
+      if (!state || !tx.inputs.length || tx.hash() !== record.hash || state.type?.codeHash !== TYPE_ID_CODE_HASH || state.type.hashType !== 'type' || state.type.args !== record.id || ccc.Address.fromScript(state.lock, client).toString() !== owner || !decodePlan(tx.outputsData[0], state.lock.hash())) throw new Error('Pending transaction mismatch')
+      if (record.action === 'create' && ccc.hashTypeId(tx.inputs[0], 0) !== record.id) throw new Error('Pending identity mismatch')
+      if (!tx.getWitnessArgs(0)?.lock || tx.getWitnessArgs(0)?.lock === '0x') throw new Error('Pending signature missing')
+    }
+    return records
+  } catch { throw new Error('The saved transaction history cannot be read. Keep this browser data and check your CKB activity before creating another treasury.') }
+}
+
+export function writePending(owner: string, client: ccc.Client, records: PendingTreasury[]) {
+  // Failure must stop broadcasting: otherwise a lost RPC response is unrecoverable.
+  // A separate key per hash avoids overwriting another tab's pending transaction.
+  for (const record of records) localStorage.setItem(`${pendingStoragePrefix(owner, client)}${record.hash}`, JSON.stringify(record))
+}
+
+export function removePending(owner: string, client: ccc.Client, hashes: string[]) {
+  for (const hash of hashes) localStorage.removeItem(`${pendingStoragePrefix(owner, client)}${hash}`)
+}

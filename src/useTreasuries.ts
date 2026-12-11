@@ -1,0 +1,232 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ccc } from '@ckb-ccc/core'
+import type { Wallet } from './wallet'
+import { joyIdURL } from './wallet'
+import { loadTreasuries, prepareTreasury, validateCreationPlan } from './treasury'
+import type { TreasuryAccount, TreasuryPlan, TreasuryReview } from './treasury'
+import { pendingStoragePrefix, readPending, removePending, writePending } from './treasuryPending'
+import type { PendingTreasury } from './treasuryPending'
+import { requestTreasurySignature } from './treasurySigning'
+
+function errorMessage(cause: unknown): string {
+  const message = cause instanceof Error ? cause.message : 'The treasury request failed. Please try again.'
+  if (/popup closed|cancelled|canceled|user.*reject|user.*denied|reject.*user/i.test(message)) return 'JoyID approval was cancelled. Nothing new was sent.'
+  if (/failed to fetch|network(error| request| connection)|HTTP \d|ECONN|websocket/i.test(message)) return 'CKB could not be reached. Try again; any saved transaction remains available to check.'
+  return message.length > 240 ? 'The treasury request failed. Refresh and check its saved transaction status before trying again.' : message
+}
+
+export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) {
+  const { signer, address: owner, client } = wallet
+  const latest = useRef(wallet)
+  const creationCallback = useRef(onCreated)
+  useLayoutEffect(() => { latest.current = wallet; creationCallback.current = onCreated })
+  const mounted = useRef(false)
+  const lock = useRef(false)
+  const checking = useRef(false)
+  const loadingRef = useRef(false)
+  const initialLoad = useRef(true)
+  const records = useRef<PendingTreasury[]>([])
+  const [accounts, setAccounts] = useState<TreasuryAccount[]>([])
+  const [pending, setPending] = useState<PendingTreasury[]>([])
+  const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [review, setReview] = useState<TreasuryReview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(client.addressPrefix === 'ckt')
+  const [loadError, setLoadError] = useState(false)
+  const [storageError, setStorageError] = useState(false)
+  const [recovering, setRecovering] = useState(true)
+  const current = useCallback(() => mounted.current && latest.current.address === owner && latest.current.signer === signer, [owner, signer])
+
+  const refresh = useCallback(async (quiet = false): Promise<TreasuryAccount[] | undefined> => {
+    if (!signer || !owner || !current() || loadingRef.current) return
+    loadingRef.current = true
+    const showLoading = !quiet || initialLoad.current
+    if (showLoading) setLoading(true)
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      const result = await Promise.race([
+        loadTreasuries(signer),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('Treasury request timed out after 20 seconds. Please try again.')), 20_000)
+        }),
+      ])
+      if (!current()) return
+      if (initialLoad.current && !result.length) latest.current.notify('No treasuries found', 'info')
+      initialLoad.current = false
+      setAccounts(result)
+      setLoadError(false)
+      return result
+    } catch (cause) {
+      if (current()) {
+        if (showLoading) setLoadError(true)
+        if (!quiet || initialLoad.current) latest.current.notify(`Errors: ${cause instanceof Error ? cause.message : 'Treasury request failed.'}`, 'error')
+      }
+    } finally {
+      clearTimeout(timeout)
+      loadingRef.current = false
+      if (showLoading && current()) setLoading(false)
+    }
+  }, [signer, owner, current])
+
+  useEffect(() => {
+    mounted.current = true
+    const onStorage = (event: StorageEvent) => {
+      if (owner && event.key?.startsWith(pendingStoragePrefix(owner, client))) {
+        try { records.current = readPending(owner, client); setPending(records.current); setStorageError(false) }
+        catch { setStorageError(true) }
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    if (owner && signer && client.addressPrefix === 'ckt') {
+      try {
+        records.current = readPending(owner, client)
+        setPending(records.current)
+      } catch {
+        setStorageError(true)
+      }
+      void refresh(true)
+    }
+    setRecovering(false)
+    return () => { mounted.current = false; window.removeEventListener('storage', onStorage) }
+  }, [owner, signer, client, refresh])
+
+  useEffect(() => {
+    if (!owner || !signer || client.addressPrefix !== 'ckt') return
+    const update = () => { if (document.visibilityState === 'visible' && !lock.current) void refresh(true) }
+    const timer = window.setInterval(update, 30_000)
+    window.addEventListener('focus', update)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update) }
+  }, [owner, signer, client, refresh])
+
+  const checkPending = useCallback(async (quiet = false) => {
+    if (!owner || !current() || checking.current || !records.current.length) return
+    checking.current = true
+    try {
+      const committed: PendingTreasury[] = []
+      for (const record of records.current) {
+        const response = await client.getTransactionNoCache(record.hash)
+        if (!current()) return
+        if (response?.status === 'committed' && response.blockHash && response.transaction.hash() === record.hash) {
+          committed.push(record)
+          setStatuses(status => ({ ...status, [record.hash]: 'Confirmed. Waiting for the treasury index to catch up.' }))
+        } else {
+          setStatuses(status => ({ ...status, [record.hash]: response?.status === 'rejected' ? `Not accepted: ${response.reason || 'check your transaction before retrying.'}` : response?.status === 'pending' || response?.status === 'proposed' ? 'Waiting for confirmation.' : 'Not found yet. You can retry this same signed transaction.' }))
+        }
+      }
+      if (committed.length) {
+        const live = await refresh(true)
+        if (!current() || !live) return
+        const settled = committed.filter(record => live.some(account => account.id === record.id && account.state.outPoint.txHash === record.hash))
+        if (settled.length) {
+          removePending(owner, client, settled.map(record => record.hash))
+          const remaining = readPending(owner, client)
+          records.current = remaining
+          setPending(remaining)
+          latest.current.notify(settled.some(record => record.action === 'return') ? 'Test CKB returned to your JoyID wallet.' : 'Treasury setup confirmed. Salary limits are not active yet.')
+          for (const record of settled) if (record.action === 'create') creationCallback.current?.(record.id)
+        }
+      }
+    } catch (cause) {
+      if (current() && !quiet) latest.current.notify(errorMessage(cause), 'error')
+    } finally { checking.current = false }
+  }, [owner, client, current, refresh])
+
+  useEffect(() => {
+    if (!pending.length) return
+    void checkPending(true)
+    const timer = window.setInterval(() => void checkPending(true), 8000)
+    return () => window.clearInterval(timer)
+  }, [pending.length, checkPending])
+
+  async function prepare(plan: TreasuryPlan) {
+    if (!signer || !owner || lock.current || storageError || recovering) return
+    lock.current = true
+    setBusy(true)
+    setReview(null)
+    try {
+      const result = await prepareTreasury(signer, plan)
+      if (current()) setReview(result)
+    } catch (cause) {
+      if (current()) latest.current.notify(errorMessage(cause), 'error')
+    } finally {
+      lock.current = false
+      if (current()) setBusy(false)
+    }
+  }
+
+  async function broadcast(record: PendingTreasury) {
+    if (!owner || !signer || !current() || !await signer.isConnected() || (await signer.getRecommendedAddress()).toLowerCase() !== owner.toLowerCase()) throw new Error('The connected wallet changed. Nothing new was sent.')
+    if (!current()) throw new Error('The connected wallet changed. Nothing new was sent.')
+    // Persist the exact signed bytes before the first network request. A retry
+    // always uses this hash, never a freshly built treasury creation transaction.
+    const existing = readPending(owner, client)
+    if (existing.length >= 100 && !existing.some(item => item.hash === record.hash)) throw new Error('Check and confirm your pending transactions before creating another treasury.')
+    try { writePending(owner, client, [record]) }
+    catch { throw new Error('The signed transaction could not be saved in this browser. Nothing was sent. Allow browser storage and try again.') }
+    const merged = readPending(owner, client)
+    records.current = merged
+    if (current()) { setPending(merged); setReview(null) }
+    let sent: string
+    // Custom TYPE_ID outputs need the RPC's general output policy. Consensus
+    // script verification still runs normally; cap the fee rate explicitly.
+    try { sent = await client.sendTransaction(ccc.Transaction.from(JSON.parse(record.transaction)), 'passthrough', { maxFeeRate: 10_000 }) }
+    catch { throw new Error('The submission outcome is not known yet. Check the saved transaction status or retry that same transaction.') }
+    if (sent !== record.hash) throw new Error('The node returned an unexpected transaction ID. Check the saved transaction before retrying.')
+    if (current()) {
+      setStatuses(status => ({ ...status, [record.hash]: 'Waiting for confirmation.' }))
+      latest.current.notify('Transaction sent. Waiting for confirmation.')
+      void checkPending(true)
+    }
+  }
+
+  function approve() {
+    if (!review || review.action !== 'create' || !signer || !owner || lock.current || !current() || review.owner !== owner || storageError || recovering) return
+    try { validateCreationPlan(review.plan) }
+    catch (cause) { latest.current.notify(errorMessage(cause), 'error'); return }
+    lock.current = true
+    setBusy(true)
+    const approvedReview = review
+    // Open JoyID during the click, before any awaits, for Safari popup support.
+    const signature = requestTreasurySignature(approvedReview, joyIdURL)
+    void (async () => {
+      try {
+        const transaction = await signature
+        if (!current()) return
+        validateCreationPlan(approvedReview.plan)
+        const record: PendingTreasury = { hash: transaction.hash(), owner, id: approvedReview.id, action: approvedReview.action, transaction: transaction.stringify() }
+        await broadcast(record)
+      } catch (cause) {
+        if (current()) latest.current.notify(errorMessage(cause), 'error')
+      } finally {
+        lock.current = false
+        if (current()) setBusy(false)
+      }
+    })()
+  }
+
+  async function retry(record: PendingTreasury) {
+    if (lock.current || !current()) return
+    if (record.action !== 'create') {
+      latest.current.notify('Treasuries are view-only. This action is not available.', 'error')
+      return
+    }
+    lock.current = true
+    setBusy(true)
+    try {
+      const response = await client.getTransactionNoCache(record.hash)
+      if (response?.status === 'committed' || response?.status === 'pending' || response?.status === 'proposed') {
+        await checkPending()
+      } else await broadcast(record)
+    } catch (cause) {
+      if (current()) latest.current.notify(errorMessage(cause), 'error')
+    } finally {
+      lock.current = false
+      if (current()) setBusy(false)
+    }
+  }
+
+  return { accounts, pending, statuses, review, busy, loading, loadError, storageError, recovering, prepare, approve, retry, refresh, checkPending,
+    refreshAll: async () => { await checkPending(); await refresh() },
+    cancelReview: () => { if (!lock.current) setReview(null) },
+  }
+}

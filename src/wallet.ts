@@ -13,8 +13,8 @@ export const explorerURL = network === 'mainnet' ? 'https://explorer.nervos.org'
 export const connectionStorageKey = 'tap.joyid.connections.v1'
 const rpcURL = import.meta.env.VITE_CKB_RPC_URL?.trim()
 export const client = network === 'mainnet'
-  ? new ccc.ClientPublicMainnet(rpcURL ? { url: rpcURL } : undefined)
-  : new ccc.ClientPublicTestnet(rpcURL ? { url: rpcURL } : undefined)
+  ? new ccc.ClientPublicMainnet({ url: rpcURL || 'https://mainnet.ckb.dev/' })
+  : new ccc.ClientPublicTestnet({ url: rpcURL || 'https://testnet.ckb.dev/' })
 
 function makeSigner() {
   return new JoyId.CkbSigner(client, 'Tap — Treasury Allowance Protocol',
@@ -28,9 +28,8 @@ async function connectedAddress(signer: JoyId.CkbSigner) {
   if (typeof address !== 'string' || !address.startsWith(`${client.addressPrefix}1`)) {
     throw new Error(`Connect a CKB ${network} wallet.`)
   }
-  try { await ccc.Address.fromString(address, client) }
+  try { return (await ccc.Address.fromString(address, client)).toString() }
   catch { throw new Error('JoyID returned an invalid CKB address. Please reconnect.') }
-  return address
 }
 
 export function useJoyId() {
@@ -42,7 +41,7 @@ export function useJoyId() {
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [noticeTone, setNoticeTone] = useState<'success' | 'warning'>('success')
+  const [noticeTone, setNoticeTone] = useState<'success' | 'warning' | 'info'>('success')
   const [feedbackId, setFeedbackId] = useState(0)
   const pending = useRef(false)
   const generation = useRef(0)
@@ -125,11 +124,11 @@ export function useJoyId() {
   // Restored signer metadata is a wallet preference, not server authentication.
   // Any signature/transaction still requires approval in JoyID itself.
   return { address, restoring, connecting, error, notice, noticeTone, feedbackId, connectWallet, disconnect,
-    notify: (message: string, kind: 'notice' | 'error' = 'notice') => {
+    notify: (message: string, kind: 'notice' | 'error' | 'info' = 'notice') => {
       setFeedbackId(id => id + 1)
       setError(kind === 'error' ? message : '')
-      setNotice(kind === 'notice' ? message : '')
-      setNoticeTone('success')
+      setNotice(kind !== 'error' ? message : '')
+      setNoticeTone(kind === 'info' ? 'info' : 'success')
     },
     dismissFeedback,
     signer: address ? joyIdSigner : undefined, client }

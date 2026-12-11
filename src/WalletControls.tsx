@@ -1,11 +1,28 @@
 import type { Wallet } from './wallet'
+import { LoaderCircle, LogIn, LogOut } from 'lucide-react'
 import { explorerURL, network } from './wallet'
 
-export default function WalletControls({ wallet }: { wallet: Wallet }) {
+export default function WalletControls({ wallet, compact = false }: { wallet: Wallet; compact?: boolean }) {
   async function copyAddress() {
     if (!wallet.address) return
     try { await navigator.clipboard.writeText(wallet.address); wallet.notify('Address copied.') }
     catch { wallet.notify('Copy failed. Select and copy your wallet address.', 'error') }
+  }
+
+  if (compact) {
+    const label = wallet.address ? 'Disconnect' : wallet.restoring ? 'Checking JoyID…' : wallet.connecting ? 'Connecting to JoyID…' : 'Connect with JoyID'
+    const Icon = wallet.connecting || wallet.restoring ? LoaderCircle : wallet.address ? LogOut : LogIn
+    return <div className="guide-wallet">
+      <button
+        type="button"
+        className="primary guide-wallet-icon"
+        aria-label={label}
+        title={label}
+        disabled={wallet.connecting || wallet.restoring}
+        aria-busy={wallet.connecting || wallet.restoring}
+        onClick={() => { if (wallet.address) void wallet.disconnect(); else void wallet.connectWallet() }}
+      ><Icon className={wallet.connecting || wallet.restoring ? 'wallet-spinner' : undefined} size={22} strokeWidth={2.5} aria-hidden="true" /></button>
+    </div>
   }
 
   return <div className="guide-wallet">

@@ -52,3 +52,11 @@ At review time Fiber documentation recommends stablecoin experiments on testnet.
 ## Implementation update — real wallet connection
 
 The user later requested removing demos and implementing JoyID. The interface now connects through the actual JoyID SDK (mainnet by default) and no longer exposes simulated funds or payout controls. Treasury creation/funding and Fiber payouts remain unavailable pending real implementation. README describes the current runtime; earlier simulation milestones above are historical.
+
+
+## Treasury setup decision
+
+The user authorized implementing treasury setup while explicitly deferring salary-commitment enforcement. The required enforcement work is recorded in `TREASURY.md` and must be revisited before enabling the commitment, automatic allowances, Fiber payouts or mainnet treasury creation. Current owner-controlled testnet setup uses a unique TYPE_ID state and the shared OutputTypeProxyLock to derive a separate address per treasury. The state identity is preserved by fund-return transactions and is the basis of the proposed future enforcement migration. Current setup does not enforce a salary schedule.
+
+
+Lifetime policy: the user requested a dedicated creation page opened by Commence on an empty wallet, addresses only after creation, read-only created treasuries, and a destruction lifetime configurable as Never or a future date. Version-2 plans record that choice. Enforcing immutable lifetime/edit/destruction limits against externally composed transactions remains part of the deferred policy-lock work in TREASURY.md. The UI exposes no return/edit/destruction actions on a created treasury.

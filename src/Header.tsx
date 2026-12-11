@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { CircleQuestionMark, LoaderCircle, LogIn, LogOut, Wallet as WalletIcon } from 'lucide-react'
 import type { Wallet } from './wallet'
 import WalletFeedback from './WalletFeedback'
-import { feedbackDuration, feedbackMessage } from './feedback'
-import { navigate } from './navigation'
+import { feedbackMessage } from './feedback'
+import { isWalletPath, navigate } from './navigation'
 import type { AppPath } from './navigation'
 
 export default function Header({ wallet, pathname }: { wallet: Wallet; pathname: string }) {
@@ -12,10 +12,25 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
   const [compact, setCompact] = useState(() => window.scrollY > 24)
   const headerRef = useRef<HTMLElement>(null)
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
-  const { connecting, error, notice, feedbackId, dismissFeedback } = wallet
-  const message = feedbackMessage(wallet)
-  const hasNewFeedback = Boolean(message) && wallet.feedbackId !== hiddenFeedback
-  const expanded = activeItem !== null || hasNewFeedback
+  const hasFeedback = Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback
+  const expanded = activeItem !== null || hasFeedback
+
+  useLayoutEffect(() => {
+    if (!isWalletPath(pathname)) return
+    const header = headerRef.current
+    const space = header?.parentElement
+    if (!header || !space) return
+    // Reserve the actual header height so the wallet body keeps its inset
+    // while the header resizes or reveals a notification.
+    const measure = () => space.style.setProperty('--header-rendered-height', `${header.getBoundingClientRect().height}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    return () => {
+      observer.disconnect()
+      space.style.removeProperty('--header-rendered-height')
+    }
+  }, [pathname])
 
   function closePanel() {
     setActiveItem(null)
@@ -28,16 +43,6 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
     setActiveItem(null)
     navigate(path)
   }
-
-  useEffect(() => {
-    if (connecting || (!error && !notice)) return
-    const timer = window.setTimeout(() => {
-      setActiveItem(null)
-      setHiddenFeedback(feedbackId)
-      dismissFeedback()
-    }, feedbackDuration(message))
-    return () => window.clearTimeout(timer)
-  }, [connecting, error, notice, feedbackId, dismissFeedback, message])
 
   useEffect(() => {
     let wasCompact = window.scrollY > 24
@@ -98,12 +103,11 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
     const closeOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !headerRef.current?.contains(event.target)) {
         setActiveItem(null)
-        setHiddenFeedback(wallet.feedbackId)
       }
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [wallet.feedbackId])
+  }, [])
 
   return <div className="header-space">
     <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true" />
@@ -148,7 +152,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
               href="/wallet"
               aria-label="Wallet"
               title="wallet"
-              aria-current={pathname === '/wallet' ? 'page' : undefined}
+              aria-current={isWalletPath(pathname) ? 'page' : undefined}
               onPointerEnter={event => { if (event.pointerType === 'mouse') setActiveItem(null) }}
               onFocus={() => setActiveItem(null)}
               onClick={event => followLink(event, '/wallet')}
@@ -194,7 +198,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
               <a href="https://github.com/Birdmannn/tap" target="_blank" rel="noopener noreferrer">github</a>
             </div>
           </div>
-          <WalletFeedback wallet={wallet} />
+          {hasFeedback && <WalletFeedback wallet={wallet} />}
         </div>
       </div>
     </header>

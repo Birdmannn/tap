@@ -2,19 +2,20 @@ import { useEffect } from 'react'
 import Header from './Header'
 import { network, useJoyId } from './wallet'
 import HomeGuide from './HomeGuide'
-import WalletPage from './WalletPage'
-import { navigate, usePageScroll, usePathname } from './navigation'
+import TreasuryWorkspace from './TreasuryWorkspace'
+import { isWalletPath, navigate, usePageScroll, usePathname } from './navigation'
 import './App.css'
 
 function App() {
   const connection = useJoyId()
   const pathname = usePathname()
   const { address, restoring } = connection
-  usePageScroll(pathname, pathname !== '/wallet' || Boolean(address))
+  const walletPath = isWalletPath(pathname)
+  usePageScroll(pathname, !walletPath || Boolean(address))
   useEffect(() => {
-    if (pathname !== '/' && pathname !== '/wallet') navigate('/', true)
-    else if (pathname === '/wallet' && !restoring && !address) navigate('/', true)
-  }, [pathname, restoring, address])
+    if (pathname !== '/' && !walletPath) navigate('/', true)
+    else if (walletPath && !restoring && !address) navigate('/', true)
+  }, [pathname, walletPath, restoring, address])
   const wallet = {
     ...connection,
     connectWallet: async () => {
@@ -23,10 +24,10 @@ function App() {
       return connected
     },
   }
-  return <div className="shell">
+  return <div className={`shell${walletPath ? ' shell-wallet' : ''}`}>
     <Header wallet={wallet} pathname={pathname} />
     <main>
-      {pathname === '/wallet' ? (wallet.address ? <WalletPage wallet={wallet} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>
+      {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>
         <div className="heading"><div><h1><img className="heading-logo" src="/brand/tap-black.png" alt="" />Your income, <span className="heading-italic">on your terms.</span></h1><p>Turn contract earnings into a salary you pay yourself.</p></div><span className="badge">CKB {network.toUpperCase()}</span></div>
         <HomeGuide wallet={wallet} />
       </>}

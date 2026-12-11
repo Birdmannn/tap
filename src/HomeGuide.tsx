@@ -43,7 +43,7 @@ export default function HomeGuide({ wallet }: { wallet: Wallet }) {
       { title: 'Ask for extra when life changes.', description: 'A later feature will let you request an advance on your salary or a raise. Clear rules will decide what your remaining money can support. An advance uses money you have set aside. You pay it back, with interest, from later salary.' },
     ]} />
     <GuideSection id="how" title="how?" introduction="This is the journey, from your first payment to your everyday spending." items={[
-      { title: 'Connect your wallet.', description: 'A wallet is where you hold and approve payments with your digital money. Use JoyID to connect yours to Tap. Connecting does not move any money.', content: <WalletControls wallet={wallet} /> },
+      { title: 'Connect your wallet.', description: 'A wallet is where you hold and approve payments with your digital money. Use JoyID to connect yours to Tap. Connecting does not move any money.', content: <WalletControls wallet={wallet} compact /> },
       { title: 'Choose your payday.', description: 'Set how much you want to pay yourself and how often it arrives. Check the plan before you agree to set your money aside.' },
       { title: 'Share your Tap address.', description: 'Your plan gets its own payment address. Copy it and send it to your client, just as you would share payment details. This is separate from your personal wallet address.' },
       { title: 'Let your client pay you.', description: 'Your client sends the agreed payment to that address. Tap waits until it is confirmed, then shows the money received and how long your plan can last.' },

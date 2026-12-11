@@ -1,11 +1,20 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { ccc } from '@ckb-ccc/core'
 import { scriptToAddress } from '@nervosnetwork/ckb-sdk-utils'
 
 // Protocol fixtures are confined to tests. The application always calls the real SDK.
-const script = { codeHash: `0x${'11'.repeat(32)}`, hashType: 'type' as const, args: `0x${'22'.repeat(20)}` }
+const knownJoyId = await new ccc.ClientPublicTestnet({ url: 'http://127.0.0.1:1', fallbacks: [] }).getKnownScript(ccc.KnownScript.JoyId)
+const script = { codeHash: knownJoyId.codeHash, hashType: knownJoyId.hashType, args: `0x0000${'22'.repeat(20)}` }
 const address = scriptToAddress(script, true)
 const testnetAddress = scriptToAddress(script, false)
+
+// Authentication tests keep chain reads pending; treasury/RPC behavior is covered
+// by the separate injected-client integration suite. No treasury is fabricated.
+test.beforeEach(async ({ page }) => {
+  await page.route(/^https:\/\/(?:testnet|mainnet)\.ckb(?:app)?\.dev\//, () => new Promise<void>(() => {}))
+})
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: 'ignoreErrors' }) })
 async function openJoyId(page: Page, source = 'Connect with JoyID') {
   const testnet = (await page.locator('.badge').innerText()).includes('TESTNET')
   const origin = testnet ? 'https://testnet.joyid.dev' : 'https://app.joy.id'
@@ -47,7 +56,7 @@ test('header connects through the SDK popup, displays address, and disconnects',
   await page.getByRole('button', { name: 'About Tap' }).hover()
   await expect(panel.getByText('tap: treasury allowance protocol', { exact: true })).toBeVisible()
   const explorer = expectedAddress === testnetAddress ? 'https://pudge.explorer.nervos.org' : 'https://explorer.nervos.org'
-  await expect(page.getByRole('link', { name: 'View on explorer' })).toHaveAttribute('href', `${explorer}/address/${expectedAddress}`)
+  await expect(page.locator('.wallet-content .wallet-actions a')).toHaveAttribute('href', `${explorer}/address/${expectedAddress}`)
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 1000))
   await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click()
@@ -69,6 +78,9 @@ test('header connects through the SDK popup, displays address, and disconnects',
 
 test('cancelling the popup allows a fresh connection attempt', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' })
+  const guide = page.locator('.guide-wallet')
+  await expect(guide.locator('svg.lucide-log-in')).toHaveCount(1)
+  await expect(guide.getByRole('button')).toHaveText('')
   const popup = await openJoyId(page)
   await popup.close()
   await expect(page.getByRole('alert')).toContainText('cancelled')
@@ -77,9 +89,17 @@ test('cancelling the popup allows a fresh connection attempt', async ({ page }) 
   const retry = await openJoyId(page)
   const expectedAddress = (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
   await respond(retry, { address: expectedAddress })
-  await expect(page.getByTestId('wallet-address')).toHaveText(expectedAddress)
+  await expect(page.getByRole('link', { name: 'Wallet', exact: true })).toBeVisible()
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.getByTestId('wallet-address')).toHaveText(expectedAddress)
+  await expect(page.getByRole('link', { name: 'Wallet', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(guide.getByTestId('wallet-address')).toHaveCount(0)
+  await expect(guide.getByRole('link')).toHaveCount(0)
+  await expect(guide.locator('svg.lucide-log-out')).toHaveCount(1)
+  await expect(guide.getByRole('button')).toHaveText('')
+  await guide.getByRole('button', { name: 'Disconnect', exact: true }).click()
+  await expect(guide.getByRole('button', { name: 'Connect with JoyID' })).toBeEnabled()
+  await expect(guide.locator('svg.lucide-log-in')).toHaveCount(1)
 })
 
 test('rejects the wrong network and malformed addresses without connecting', async ({ page }) => {
@@ -114,25 +134,24 @@ test('corrupt saved connection is cleared and cannot block connecting', async ({
   const expectedAddress = (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
   await respond(popup, { address: expectedAddress })
   await expect(page.getByTestId('wallet-address')).toHaveText(expectedAddress)
-  await expect(page.getByRole('status')).toContainText('joyid connected.')
+  await expect(page.locator('.app-toast[role="status"]')).toContainText('joyid connected.')
 })
 
 
-test('a repeated copy toast reopens the i panel without replacing its constant line', async ({ page, context }) => {
-  await context.grantPermissions(['clipboard-write'])
+test('repeated connections reopen the info panel without replacing its constant line', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' })
-  const popup = await openJoyId(page, 'Connect wallet')
-  const expectedAddress = (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
-  await respond(popup, { address: expectedAddress })
-  await expect(page.getByTestId('wallet-address')).toHaveText(expectedAddress)
   const panel = page.locator('#header-panel')
   for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: 'Copy address' }).click()
-    await expect(panel.getByRole('status')).toHaveText('address copied.')
+    const popup = await openJoyId(page, 'Connect wallet')
+    const expectedAddress = (await page.locator('.badge').count()) && (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
+    await respond(popup, { address: expectedAddress })
+    await expect(panel.getByRole('status')).toHaveText('joyid connected.')
     await expect(panel.getByText('tap: treasury allowance protocol', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'About Tap' }).focus()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: 'About Tap' })).toHaveAttribute('aria-expanded', 'false')
+    await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click()
+    await expect(page).toHaveURL(/\/$/)
   }
 })
 
@@ -171,7 +190,7 @@ for (const width of [1440, 390]) {
     const expectedAddress = (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
     await respond(popup, { address: expectedAddress })
     await expect(page).toHaveURL(/\/wallet$/)
-    await expect(page.getByRole('heading', { name: 'Your wallet.' })).toBeVisible()
+    await expect(page.locator('.wallet-body')).toBeVisible()
     await expect(walletLink).toHaveAttribute('aria-current', 'page')
     await expect(homeLink).not.toHaveAttribute('aria-current')
     await expect(page.locator('.header-actions a svg.lucide-circle-question-mark')).toHaveCount(1)
@@ -301,7 +320,7 @@ for (const width of [1440, 390]) {
 for (const width of [1440, 390]) {
   test(`each page restores its own scroll on switching, history, and reload at ${width}px`, async ({ page }) => {
     await page.route('https://fonts.googleapis.com/**', route => route.abort())
-    await page.setViewportSize({ width, height: 300 })
+    await page.setViewportSize({ width, height: 200 })
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     const popup = await openJoyId(page, 'Connect wallet')
     const expectedAddress = (await page.locator('.badge').innerText()).includes('TESTNET') ? testnetAddress : address
@@ -309,25 +328,25 @@ for (const width of [1440, 390]) {
     await expect(page).toHaveURL(/\/wallet$/)
     await page.getByRole('button', { name: 'About Tap' }).focus()
     await page.keyboard.press('Escape')
-    await page.mouse.move(0, 280)
-    await page.evaluate(() => window.scrollTo(0, 140))
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(140)
+    await page.mouse.move(0, 180)
+    await page.evaluate(() => window.scrollTo(0, 40))
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(40)
     await page.getByRole('link', { name: 'Home', exact: true }).click()
     await expect(page).toHaveURL(/\/$/)
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
     await page.evaluate(() => window.scrollTo(0, 900))
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(900)
     await page.getByRole('link', { name: 'Wallet', exact: true }).click()
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(140)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(40)
     await page.goBack()
     await expect(page).toHaveURL(/\/$/)
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(900)
     await page.goForward()
     await expect(page).toHaveURL(/\/wallet$/)
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(140)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(40)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(page.getByTestId('wallet-address')).toHaveText(expectedAddress)
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(140)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(40)
     await page.getByRole('link', { name: 'Home', exact: true }).click()
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(900)
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -336,8 +355,16 @@ for (const width of [1440, 390]) {
     // Zero is a saved position too; leaving at the top replaces the older offset.
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.getByRole('link', { name: 'Wallet', exact: true }).click()
-    await expect.poll(() => page.evaluate(() => scrollY)).toBe(140)
+    await expect.poll(() => page.evaluate(() => scrollY)).toBe(40)
     await page.getByRole('link', { name: 'Home', exact: true }).click()
     await expect.poll(() => page.evaluate(() => scrollY)).toBe(0)
   })
 }
+
+
+test('opening the setup page without a connected wallet returns home', async ({ page }) => {
+  await page.goto('/wallet/setup', { waitUntil: 'domcontentloaded' })
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('button', { name: 'Connect wallet', exact: true })).toBeEnabled()
+  await expect(page.getByRole('form', { name: 'New treasury' })).toHaveCount(0)
+})
