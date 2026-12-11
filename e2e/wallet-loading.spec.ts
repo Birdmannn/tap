@@ -44,8 +44,9 @@ for (const width of [1440, 390]) {
     await expect(page.locator('.app-toast')).toHaveCount(0)
     await page.getByRole('button', { name: 'commence', exact: true }).click()
     await expect(page).toHaveURL(/page=%2Fwallet%2Fsetup/)
-    await expect(page.getByRole('form', { name: 'New treasury' })).toBeVisible()
-    await expect(page.locator('.wallet-frost')).toHaveCount(0)
+    await page.clock.runFor(1200)
+    await expect(page.locator('.app-header').getByRole('form', { name: 'New treasury' })).toBeVisible()
+    await expect(page.locator('.wallet-frost')).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'commence', exact: true })).toHaveCount(0)
   })
 }

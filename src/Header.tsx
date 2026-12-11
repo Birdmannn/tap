@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent } from 'react'
+import type { MouseEvent, RefCallback } from 'react'
 import { CircleQuestionMark, LoaderCircle, LogIn, LogOut, Wallet as WalletIcon } from 'lucide-react'
 import type { Wallet } from './wallet'
 import WalletFeedback from './WalletFeedback'
@@ -7,30 +7,99 @@ import { feedbackMessage } from './feedback'
 import { isWalletPath, navigate } from './navigation'
 import type { AppPath } from './navigation'
 
-export default function Header({ wallet, pathname }: { wallet: Wallet; pathname: string }) {
+export default function Header({ wallet, pathname, setupRef, onNavigate = navigate }: { wallet: Wallet; pathname: string; setupRef?: RefCallback<HTMLDivElement>; onNavigate?: (path: AppPath) => void }) {
   const [activeItem, setActiveItem] = useState<'about' | null>(null)
   const [compact, setCompact] = useState(() => window.scrollY > 24)
   const headerRef = useRef<HTMLElement>(null)
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
   const hasFeedback = Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback
-  const expanded = activeItem !== null || hasFeedback
+  const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address)
+  const expanded = setupOpen || activeItem !== null || hasFeedback
+  const lastHeaderRect = useRef<DOMRect | null>(null)
+  const setupAnimation = useRef<Animation | null>(null)
+  const previousSetupOpen = useRef(false)
 
   useLayoutEffect(() => {
-    if (!isWalletPath(pathname)) return
+    const header = headerRef.current
+    if (!header) return
+    const observer = new ResizeObserver(() => { lastHeaderRect.current = header.getBoundingClientRect() })
+    if (!lastHeaderRect.current) lastHeaderRect.current = header.getBoundingClientRect()
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [])
+
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    const shell = header?.closest<HTMLElement>('.shell')
+    const footer = shell?.querySelector('footer')
+    if (!header || !shell || !footer) return
+    const wasSetupOpen = previousSetupOpen.current
+    previousSetupOpen.current = setupOpen
+    const previous = lastHeaderRect.current
+    setupAnimation.current?.cancel()
+    let observer: ResizeObserver | undefined
+    let previousOverflow: string | undefined
+    const measure = () => {
+      shell.style.setProperty('--setup-footer-height', `${footer.getBoundingClientRect().height}px`)
+      shell.style.setProperty('--setup-viewport-height', `${window.visualViewport?.height ?? window.innerHeight}px`)
+    }
+    if (setupOpen) {
+      measure()
+      observer = new ResizeObserver(measure)
+      observer.observe(footer)
+      window.visualViewport?.addEventListener('resize', measure)
+      window.addEventListener('resize', measure)
+      previousOverflow = document.documentElement.style.overflow
+      document.documentElement.style.overflow = 'hidden'
+    }
+    if (previous && (setupOpen || wasSetupOpen) && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const target = header.getBoundingClientRect()
+      const introHeight = header.querySelector('.header-top')!.getBoundingClientRect().height + header.querySelector('.header-content-row')!.getBoundingClientRect().height
+      setupAnimation.current = header.animate(setupOpen ? [
+        { height: `${Math.min(previous.height, introHeight)}px`, width: `${previous.width}px`, borderBottomLeftRadius: `${Math.min(previous.height, introHeight) / 2}px`, borderBottomRightRadius: `${Math.min(previous.height, introHeight) / 2}px`, offset: 0 },
+        { height: `${introHeight}px`, width: `${target.width}px`, borderBottomLeftRadius: '38px', borderBottomRightRadius: '38px', offset: .28 },
+        { height: `${target.height}px`, width: `${target.width}px`, borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px', offset: 1 },
+      ] : [
+        { height: `${previous.height}px`, width: `${previous.width}px`, borderBottomLeftRadius: '0px', borderBottomRightRadius: '0px' },
+        { height: `${target.height}px`, width: `${target.width}px`, borderBottomLeftRadius: `${target.height / 2}px`, borderBottomRightRadius: `${target.height / 2}px` },
+      ], { duration: setupOpen ? 1050 : 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+      if (!setupOpen && wasSetupOpen) {
+        const bottom = getComputedStyle(shell).getPropertyValue('--setup-bottom').trim() || '24px'
+        footer.animate([
+          { transform: `translateY(-${bottom})`, borderRadius: '0 0 28px 28px' },
+          { transform: 'translateY(0)', borderRadius: '0' },
+        ], { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+      }
+    }
+    return () => {
+      observer?.disconnect()
+      window.visualViewport?.removeEventListener('resize', measure)
+      window.removeEventListener('resize', measure)
+      if (previousOverflow !== undefined) document.documentElement.style.overflow = previousOverflow
+    }
+  }, [setupOpen])
+
+  useLayoutEffect(() => {
+    if (!isWalletPath(pathname) || setupOpen) return
     const header = headerRef.current
     const space = header?.parentElement
     if (!header || !space) return
     // Reserve the actual header height so the wallet body keeps its inset
     // while the header resizes or reveals a notification.
-    const measure = () => space.style.setProperty('--header-rendered-height', `${header.getBoundingClientRect().height}px`)
+    let disposed = false
+    const measure = () => {
+      if (!disposed && setupAnimation.current?.playState !== 'running') space.style.setProperty('--header-rendered-height', `${header.getBoundingClientRect().height}px`)
+    }
     measure()
+    void setupAnimation.current?.finished.then(measure).catch(() => {})
     const observer = new ResizeObserver(measure)
     observer.observe(header)
     return () => {
+      disposed = true
       observer.disconnect()
       space.style.removeProperty('--header-rendered-height')
     }
-  }, [pathname])
+  }, [pathname, setupOpen])
 
   function closePanel() {
     setActiveItem(null)
@@ -41,7 +110,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     setActiveItem(null)
-    navigate(path)
+    onNavigate(path)
   }
 
   useEffect(() => {
@@ -113,7 +182,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
     <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true" />
     <header
       ref={headerRef}
-      className={`app-header${expanded ? ' app-header-expanded' : ''}${compact ? ' app-header-compact' : ''}${wallet.address ? ' app-header-connected' : ''}`}
+      className={`app-header${expanded ? ' app-header-expanded' : ''}${compact ? ' app-header-compact' : ''}${wallet.address ? ' app-header-connected' : ''}${setupOpen ? ' app-header-setup' : ''}`}
       onPointerLeave={event => {
         if (event.pointerType === 'mouse') setActiveItem(null)
       }}
@@ -122,6 +191,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
       }}
       onKeyDown={event => {
         if (event.key === 'Escape') {
+          if (setupOpen) onNavigate('/wallet')
           closePanel()
           event.preventDefault()
         }
@@ -201,6 +271,7 @@ export default function Header({ wallet, pathname }: { wallet: Wallet; pathname:
           {hasFeedback && <WalletFeedback wallet={wallet} />}
         </div>
       </div>
+      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label="Treasury setup" aria-hidden={!setupOpen} inert={!setupOpen} />
     </header>
   </div>
 }

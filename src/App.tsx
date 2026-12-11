@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import Header from './Header'
 import { network, useJoyId } from './wallet'
 import HomeGuide from './HomeGuide'
@@ -9,6 +9,7 @@ import './App.css'
 function App() {
   const connection = useJoyId()
   const pathname = usePathname()
+  const [setupTarget, setSetupTarget] = useState<HTMLDivElement | null>(null)
   const { address, restoring } = connection
   const walletPath = isWalletPath(pathname)
   usePageScroll(pathname, !walletPath || Boolean(address))
@@ -24,10 +25,10 @@ function App() {
       return connected
     },
   }
-  return <div className={`shell${walletPath ? ' shell-wallet' : ''}`}>
-    <Header wallet={wallet} pathname={pathname} />
+  return <div className={`shell${walletPath ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}>
+    <Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} />
     <main>
-      {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>
+      {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} setupTarget={setupTarget} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>
         <div className="heading"><div><h1><img className="heading-logo" src="/brand/tap-black.png" alt="" />Your income, <span className="heading-italic">on your terms.</span></h1><p>Turn contract earnings into a salary you pay yourself.</p></div><span className="badge">CKB {network.toUpperCase()}</span></div>
         <HomeGuide wallet={wallet} />
       </>}

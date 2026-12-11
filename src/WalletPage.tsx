@@ -5,18 +5,18 @@ import { TreasuryContent } from './TreasuryPanel'
 import type { useTreasuries } from './useTreasuries'
 import type { AppPath } from './navigation'
 
-export default function WalletPage({ wallet, treasury, onNavigate }: { wallet: Wallet; treasury: ReturnType<typeof useTreasuries>; onNavigate: (path: AppPath) => void }) {
+export default function WalletPage({ wallet, treasury, onNavigate, setupOpen = false }: { wallet: Wallet; treasury: ReturnType<typeof useTreasuries>; onNavigate: (path: AppPath) => void; setupOpen?: boolean }) {
   const gated = network === 'testnet' && !treasury.accounts.length && !treasury.pending.length
   const gateState = treasury.loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
   return <>
-    <div className={`wallet-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={gated && treasury.loading}>
+    <div className={`wallet-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={gated && treasury.loading} inert={setupOpen} aria-hidden={setupOpen}>
       <div className="wallet-content" inert={gated} aria-hidden={gated}>
         <section className="wallet-page-card" aria-label="Connected wallet"><WalletControls wallet={wallet} /></section>
         <TreasuryContent wallet={wallet} treasury={treasury} mode="wallet" onNavigate={onNavigate} />
       </div>
       {gated && <>
         <div className="wallet-frost" aria-hidden="true" />
-        <div className="wallet-gate-control">
+        {!setupOpen && <div className="wallet-gate-control">
           <div className={`wallet-gate-state${gateState === 'loading' ? ' wallet-gate-state-active' : ''}`} aria-hidden={gateState !== 'loading'} inert={gateState !== 'loading'}>
             <div role="status" aria-label="Loading treasuries"><img className="treasury-loading-logo" src="/brand/tap-black.png" alt="" /><span className="sr-only">Loading treasuries…</span></div>
           </div>
@@ -26,7 +26,7 @@ export default function WalletPage({ wallet, treasury, onNavigate }: { wallet: W
           {gateState === 'commence' && <div className="wallet-gate-state wallet-gate-state-active">
             <button className="primary wallet-commence" disabled={treasury.busy || treasury.storageError || treasury.recovering} onClick={() => onNavigate('/wallet/setup')}>commence</button>
           </div>}
-        </div>
+        </div>}
       </>}
     </div>
   </>

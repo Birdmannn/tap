@@ -104,6 +104,7 @@ window.tapTreasuryTest = {
 }
 
 export function Harness() {
+  const [setupTarget, setSetupTarget] = useState<HTMLDivElement | null>(null)
   const [pathname, setPathname] = useState(() => new URLSearchParams(location.search).get('page') || '/wallet')
   const onNavigate = (path: AppPath) => {
     const url = new URL(location.href)
@@ -127,6 +128,6 @@ export function Harness() {
     dismissFeedback,
     notify: (message, kind = 'notice') => { setNotice(kind !== 'error' ? message : ''); setNoticeTone(kind === 'info' ? 'info' : 'success'); setError(kind === 'error' ? message : ''); setFeedbackId(id => id + 1) },
   }
-  return <div className="shell shell-wallet"><Header wallet={wallet} pathname={pathname} /><main>{address ? <TreasuryWorkspace wallet={wallet} pathname={pathname} onNavigate={onNavigate} /> : <p>Disconnected</p>}<footer>Tap</footer></main></div>
+  return <div className={`shell shell-wallet${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} onNavigate={onNavigate} /><main>{address ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <p>Disconnected</p>}<footer>Tap</footer></main></div>
 }
 createRoot(document.getElementById('root')!).render(<Harness />)
