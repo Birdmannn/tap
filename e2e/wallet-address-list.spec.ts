@@ -128,6 +128,7 @@ for (const width of [1440, 390]) {
     const scroll = await page.evaluate(() => scrollY)
     const initialHeader = (await page.locator('.app-header').boundingBox())!
     for (const exit of ['back', 'escape', 'outside']) {
+      const bodyTop = (await page.locator('.wallet-body').boundingBox())!.y
       await config.click()
       const header = page.locator('.app-header')
       await expect(header).toHaveClass(/app-header-setup/)
@@ -135,7 +136,9 @@ for (const width of [1440, 390]) {
       await expect(page.locator('.wallet-body')).toHaveAttribute('inert', '')
       expect(await page.locator('#header-setup-slot').evaluate(el => el.scrollTop)).toBe(0)
       expect(await header.evaluate(el => el.getAnimations().length)).toBeGreaterThan(0)
+      expect((await page.locator('.wallet-body').boundingBox())!.y).toBeCloseTo(bodyTop, 0)
       await header.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+      expect((await page.locator('.wallet-body').boundingBox())!.y).toBeCloseTo(bodyTop, 0)
       const opened = (await header.boundingBox())!
       expect(opened.height).toBeGreaterThan(initialHeader.height + 200)
       const footer = (await page.locator('footer').boundingBox())!

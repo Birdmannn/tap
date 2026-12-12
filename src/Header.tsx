@@ -142,10 +142,17 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   }, [setupOpen, compact, expanded])
 
   useLayoutEffect(() => {
-    if (!isWalletPath(pathname) || setupOpen) return
     const header = headerRef.current
     const space = header?.parentElement
     if (!header || !space) return
+    if (!isWalletPath(pathname)) {
+      space.style.removeProperty('--header-rendered-height')
+      return
+    }
+    // Keep the last measured inset while setup/configuration overlays the page.
+    // Clearing it here restores the full-height fallback and shifts the body
+    // before a compact header has even started its opening animation.
+    if (setupOpen) return
     // Reserve the actual header height so the wallet body keeps its inset
     // while the header resizes or reveals a notification.
     let disposed = false
@@ -161,7 +168,6 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     return () => {
       disposed = true
       observer.disconnect()
-      space.style.removeProperty('--header-rendered-height')
     }
   }, [pathname, setupOpen])
 
