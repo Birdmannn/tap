@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import TreasuryReviewGrid from './TreasuryReviewGrid'
+import TreasuryAddress from './TreasuryAddress'
 import type { TreasuryPlan } from './treasury'
 
 export default function TreasuryConfiguration({ plan, address, preview, onClose }: { plan: TreasuryPlan; address: string; preview: boolean; onClose: () => void }) {
@@ -15,7 +16,7 @@ export default function TreasuryConfiguration({ plan, address, preview, onClose 
       <div><h2>Configuration</h2></div>
     </div>
     <div className="treasury-review">
-      <span className="wallet-treasury-address" title={address}>{address}</span>
+      <TreasuryAddress address={address} preview={preview} />
       <TreasuryReviewGrid plan={plan} />
       <p>{preview ? 'Saved in this browser. Preview address only; do not send funds.' : 'Recorded testnet plan. Automatic payments are not active.'}</p>
     </div>

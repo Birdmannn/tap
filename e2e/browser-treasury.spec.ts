@@ -48,13 +48,13 @@ for (const width of [1440, 390]) {
     await expect(page.locator('.app-toast')).toHaveText('treasury saved in this browser.')
     await expect(card.locator('input, select, a')).toHaveCount(0)
     await expect(card.getByRole('button', { name: 'view the saved settings for this treasury.', exact: true })).toHaveCount(1)
-    const preview = (await card.locator('.wallet-treasury-address').textContent())!
+    const preview = (await card.locator('.wallet-treasury-address').getAttribute('aria-label'))!
     expect(preview).toMatch(/^ckt1/)
     await expect(card.locator('.wallet-treasury-address')).toHaveAttribute('title', `preview only · ${preview}`)
     await expect(card).not.toContainText('setup confirmed')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(card).toBeVisible()
-    await expect(card.locator('.wallet-treasury-address')).toHaveText(preview)
+    await expect(card.locator('.wallet-treasury-address')).toHaveAttribute('aria-label', preview)
     // Simulate a treasury saved before preview addresses were introduced.
     await page.evaluate(() => {
       const key = Object.keys(localStorage).find(key => key.startsWith('tap.treasury.browser.v1:'))!
@@ -63,7 +63,7 @@ for (const width of [1440, 390]) {
       localStorage.setItem(key, JSON.stringify(record))
     })
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(card.locator('.wallet-treasury-address')).toHaveText(preview)
+    await expect(card.locator('.wallet-treasury-address')).toHaveAttribute('aria-label', preview)
     expect(await page.evaluate(() => {
       const key = Object.keys(localStorage).find(key => key.startsWith('tap.treasury.browser.v1:'))!
       return JSON.parse(localStorage.getItem(key)!).previewAddress
