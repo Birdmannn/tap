@@ -5,7 +5,7 @@ const MAX_AMOUNT = (1n << 64n) - 1n
 const MARKER = 'tap.treasury.setup'
 export const intervals = { second: 1, minute: 60, hour: 3600, day: 86400, week: 604800 } as const
 
-export interface TreasuryPlan {
+export interface LegacyTreasuryPlan {
   name: string
   budget: string
   daily: string
@@ -14,9 +14,29 @@ export interface TreasuryPlan {
   destroyAt: number | null
 }
 
+export interface SavingsPolicy {
+  mode: 'dynamic' | 'capped'
+  curve: 'linear' | 'steep'
+  minimum: string
+}
+
+export interface FundingPlan {
+  name: string
+  initialDeposit: string
+  payment: string
+  interval: number
+  startMode: 'cap' | 'time'
+  startAt: number
+  savings: SavingsPolicy | null
+  destroyAt: number | null
+}
+
+export type TreasuryPlan = LegacyTreasuryPlan | FundingPlan
+export function isFundingPlan(plan: TreasuryPlan): plan is FundingPlan { return 'initialDeposit' in plan }
+
 interface StateData {
   protocol: typeof MARKER
-  version: 1 | 2
+  version: 1 | 2 | 3
   mode: 'owner-controlled'
   owner: string
   plan: TreasuryPlan
@@ -57,27 +77,51 @@ export function formatAmount(amount: bigint | string): string {
   return ccc.fixedPointToString(BigInt(amount))
 }
 
+function validateAmount(amount: string) {
+  if (typeof amount !== 'string' || !/^[1-9]\d*$/.test(amount) || BigInt(amount) > MAX_AMOUNT) throw new Error('Treasury amounts must be positive, whole shannons.')
+}
+
+export function validatePlan(value: FundingPlan): FundingPlan
+export function validatePlan(value: LegacyTreasuryPlan): LegacyTreasuryPlan
+export function validatePlan(value: TreasuryPlan): TreasuryPlan
 export function validatePlan(value: TreasuryPlan): TreasuryPlan {
+  if (typeof value.name !== 'string') throw new Error('Give your treasury a name.')
   const name = value.name.trim()
   if (!name || new TextEncoder().encode(name).length > 64 || Array.from(value.name).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Give your treasury a name of up to 64 bytes, without control characters.')
-  for (const amount of [value.budget, value.daily]) {
-    if (typeof amount !== 'string' || !/^[1-9]\d*$/.test(amount) || BigInt(amount) > MAX_AMOUNT) throw new Error('Treasury amounts must be positive, whole shannons.')
-  }
-  if (BigInt(value.daily) > BigInt(value.budget)) throw new Error('Your expected payment must cover at least one day of salary.')
   if (!Number.isSafeInteger(value.interval) || value.interval < 1 || value.interval > 31_536_000) throw new Error('Choose a payout interval between one second and one year.')
   if (!Number.isSafeInteger(value.startAt) || value.startAt < 0 || value.startAt > 4_102_444_800) throw new Error('Choose a valid salary start date before 2100.')
   if (value.destroyAt !== null && (!Number.isSafeInteger(value.destroyAt) || value.destroyAt <= 0 || value.destroyAt > 4_102_444_800 || value.destroyAt <= value.startAt)) throw new Error('Choose a destruction date after the planned start and before 2100, or choose never.')
+  if (isFundingPlan(value)) {
+    validateAmount(value.initialDeposit)
+    validateAmount(value.payment)
+    if (BigInt(value.payment) > BigInt(value.initialDeposit)) throw new Error('The initial deposit minimum must cover at least one starting payment.')
+    if (value.startMode !== 'cap' && value.startMode !== 'time') throw new Error('Choose start-cap or start time.')
+    if (value.startMode === 'cap' ? value.startAt !== 0 : value.startAt === 0) throw new Error('Choose a start time, or use start-cap.')
+    let savings: SavingsPolicy | null = null
+    if (value.savings !== null) {
+      const policy = value.savings
+      if (!policy || !['dynamic', 'capped'].includes(policy.mode) || !['linear', 'steep'].includes(policy.curve)) throw new Error('Choose a valid savings mode and curve.')
+      validateAmount(policy.minimum)
+      if (BigInt(policy.minimum) > BigInt(value.payment)) throw new Error('The minimum payment cannot exceed the starting payment.')
+      savings = { mode: policy.mode, curve: policy.curve, minimum: policy.minimum }
+    }
+    return { name, initialDeposit: value.initialDeposit, payment: value.payment, interval: value.interval, startMode: value.startMode, startAt: value.startAt, savings, destroyAt: value.destroyAt }
+  }
+  validateAmount(value.budget)
+  validateAmount(value.daily)
+  if (BigInt(value.daily) > BigInt(value.budget)) throw new Error('Your expected payment must cover at least one day of salary.')
   return { name, budget: value.budget, daily: value.daily, interval: value.interval, startAt: value.startAt, destroyAt: value.destroyAt }
 }
 
 export function encodePlan(plan: TreasuryPlan, owner: string): ccc.Hex {
   if (!/^0x[0-9a-f]{64}$/i.test(owner)) throw new Error('Invalid treasury owner.')
-  const data: StateData = { protocol: MARKER, version: 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
+  const data: StateData = { protocol: MARKER, version: isFundingPlan(plan) ? 3 : 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
   return ccc.hexFrom(new TextEncoder().encode(JSON.stringify(data)))
 }
 
 export function validateCreationPlan(plan: TreasuryPlan, now = Math.floor(Date.now() / 1000)): TreasuryPlan {
   const valid = validatePlan(plan)
+  if (isFundingPlan(valid) && valid.startMode === 'time' && valid.startAt <= now) throw new Error('Choose a future start time before creating the treasury.')
   if (valid.destroyAt !== null && valid.destroyAt <= now) throw new Error('The destruction date has passed. Choose a future date or never before creating the treasury.')
   return valid
 }
@@ -87,7 +131,8 @@ export function decodePlan(data: ccc.HexLike, owner: string): TreasuryPlan | und
     const bytes = ccc.bytesFrom(data)
     if (bytes.length > 2048) return
     const state = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as StateData
-    if (state.protocol !== MARKER || ![1, 2].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
+    if (state.protocol !== MARKER || ![1, 2, 3].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
+    if (!state.plan || (state.version === 3) !== isFundingPlan(state.plan)) return
     // Earlier plans had no destruction policy. Treat them conservatively as never.
     return validatePlan(state.version === 1 ? { ...state.plan, destroyAt: null } : state.plan)
   } catch { return undefined }

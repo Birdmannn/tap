@@ -34,7 +34,7 @@ for (const width of [1440, 390]) {
         sample()
         if (exit === 'outside') document.documentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 2, clientY: 200 }))
         else if (exit === 'escape') document.querySelector('.treasury-setup-page')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-        else if (exit === 'cancel') [...header.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!.click()
+        else if (exit === 'cancel') header.querySelector<HTMLButtonElement>('button[aria-label="Cancel"]')!.click()
         else header.querySelector<HTMLAnchorElement>(`a[aria-label="${exit === 'home' ? 'Home' : 'Wallet'}"]`)!.click()
       }), exit)
       await expect(header).not.toHaveClass(/app-header-setup/)

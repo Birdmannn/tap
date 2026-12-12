@@ -13,6 +13,7 @@ export default function TreasuryWorkspace({ wallet, pathname, setupTarget, onNav
   const { registerSuspension, reset } = draft
   const scrollOffset = useRef(0)
   const lastField = useRef<HTMLElement | null>(null)
+  const draftRevision = useRef(draft.revision)
   const treasury = useTreasuries(wallet, () => {
     reset()
     if (pathname === '/wallet/setup') onNavigate('/wallet')
@@ -38,12 +39,17 @@ export default function TreasuryWorkspace({ wallet, pathname, setupTarget, onNav
   const setupRoute = pathname === '/wallet/setup'
   const setupOpen = setupRoute && !draft.suspended
   useLayoutEffect(() => {
+    if (draftRevision.current !== draft.revision) {
+      draftRevision.current = draft.revision
+      scrollOffset.current = 0
+      lastField.current = null
+    }
     if (setupOpen && setupTarget) {
       setupTarget.scrollTo({ top: scrollOffset.current, behavior: 'instant' })
       const field = lastField.current?.isConnected ? lastField.current : setupTarget.querySelector<HTMLInputElement>('input')
       field?.focus({ preventScroll: true })
     }
-  }, [setupOpen, setupTarget])
+  }, [setupOpen, setupTarget, draft.revision])
   return <>
     <WalletPage wallet={wallet} treasury={treasury} onNavigate={changePage} setupOpen={setupOpen} />
     {setupRoute && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {
