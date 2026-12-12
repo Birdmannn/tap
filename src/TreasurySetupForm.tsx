@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
+import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
 import { Check, ChevronDown, LoaderCircle, X } from 'lucide-react'
 import { formatAmount, intervals, parseAmount } from './treasury'
 import type { FundingPlan, SavingsPolicy } from './treasury'
@@ -21,6 +21,17 @@ function Choices<T extends string>({ title, help, name, value, options, disabled
 
 function Field({ id, label, help, children }: { id: string; label: string; help: string; children: ReactNode }) {
   return <div className="flow-field"><label htmlFor={id}>{label}</label><p className="flow-help" id={`${id}-help`}>{help}</p>{children}</div>
+}
+
+function NumericInput({ integer = false, onValueChange, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'onChange' | 'value'> & {
+  value: string; integer?: boolean; onValueChange: (value: string) => void
+}) {
+  return <input {...props} type="text" inputMode={integer ? 'numeric' : 'decimal'} pattern={integer ? '[0-9]+' : '[0-9]+([.][0-9]{1,8})?'} onChange={event => {
+    const value = event.currentTarget.value
+    // Reject invalid edits (including paste), rather than silently changing an
+    // amount such as "1e3" into "13". Empty/unfinished decimals remain editable.
+    if ((integer ? /^\d*$/ : /^\d*(?:\.\d{0,8})?$/).test(value)) onValueChange(value)
+  }} />
 }
 
 function curveData(deposit: string, payment: string, minimum: string, mode: SavingsPolicy['mode'], curve: SavingsPolicy['curve']) {
@@ -97,7 +108,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
           <input id="treasury-name" aria-describedby="treasury-name-help" autoComplete="off" maxLength={64} required value={name} onChange={event => setName(event.target.value)} placeholder="My next chapter" disabled={busy} />
         </Field>
         <Field id="treasury-deposit" label="Initial deposit minimum (CKB)" help="Payments wait until confirmed deposits reach this amount. This starts the plan once; going below it later will not stop payments. Setup storage and fees do not count.">
-          <div className="flow-amount"><input id="treasury-deposit" aria-describedby="treasury-deposit-help" inputMode="decimal" autoComplete="off" required value={deposit} onChange={event => setDeposit(event.target.value)} placeholder="1000" disabled={busy} /><span aria-hidden="true">CKB</span></div>
+          <div className="flow-amount"><NumericInput id="treasury-deposit" aria-describedby="treasury-deposit-help" autoComplete="off" required value={deposit} onValueChange={setDeposit} placeholder="1000" disabled={busy} /><span aria-hidden="true">CKB</span></div>
         </Field>
       </div>
     </section>
@@ -106,7 +117,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
       <div className="flow-section-body"><h3 id="flow-rhythm-title">find your rhythm.</h3>
         <div className="treasury-form-grid">
           <Field id="treasury-payment" label="Starting payment (CKB)" help="How much you receive each delivery, not per day. Without savings, this amount stays fixed. It must fit within your deposit minimum.">
-            <div className="flow-amount"><input id="treasury-payment" aria-describedby="treasury-payment-help" inputMode="decimal" autoComplete="off" required value={payment} onChange={event => setPayment(event.target.value)} placeholder="10" disabled={busy} /><span aria-hidden="true">CKB</span></div>
+            <div className="flow-amount"><NumericInput id="treasury-payment" aria-describedby="treasury-payment-help" autoComplete="off" required value={payment} onValueChange={setPayment} placeholder="10" disabled={busy} /><span aria-hidden="true">CKB</span></div>
           </Field>
           <Field id="treasury-frequency" label="Delivery frequency" help="How often a payment becomes due. The first payment comes one full interval after the plan starts. A faster frequency pays the starting amount more often.">
             <div className="flow-select"><select id="treasury-frequency" aria-describedby="treasury-frequency-help" value={frequency} onChange={event => setFrequency(event.target.value)} disabled={busy}>
@@ -115,7 +126,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
           </Field>
         </div>
         {frequency === 'custom' && <Field id="treasury-custom" label="Seconds between deliveries" help="Choose a whole number of seconds, from 1 second to 365 days (31,536,000 seconds).">
-          <input id="treasury-custom" aria-describedby="treasury-custom-help" type="number" min={1} max={31_536_000} step={1} required value={customInterval} onChange={event => setCustomInterval(event.target.value)} disabled={busy} />
+          <NumericInput id="treasury-custom" aria-describedby="treasury-custom-help" integer autoComplete="off" required value={customInterval} onValueChange={setCustomInterval} disabled={busy} />
         </Field>}
         <Choices title="Planned start" help="Choose what starts the clock. The initial deposit minimum is required for either option." name="treasury-start-mode" value={startMode} disabled={busy} onChange={setStartMode} options={[
           { value: 'cap', label: 'start-cap', help: 'Start as soon as confirmed funds reach your initial deposit minimum.' },
@@ -141,7 +152,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
             { value: 'steep', label: 'steep, then steady', help: 'Payments fall faster at first: half the reference balance means a quarter of the starting payment, until the minimum.' },
           ]} />
           <Field id="treasury-minimum" label="Minimum payment (CKB)" help="The curve levels out here. You receive at least this amount per delivery while enough remains. Choose an amount no higher than your starting payment.">
-            <div className="flow-amount"><input id="treasury-minimum" aria-describedby="treasury-minimum-help" inputMode="decimal" autoComplete="off" required value={minimum} onChange={event => setMinimum(event.target.value)} placeholder="1" disabled={busy} /><span aria-hidden="true">CKB</span></div>
+            <div className="flow-amount"><NumericInput id="treasury-minimum" aria-describedby="treasury-minimum-help" autoComplete="off" required value={minimum} onValueChange={setMinimum} placeholder="1" disabled={busy} /><span aria-hidden="true">CKB</span></div>
           </Field>
           <CurvePreview deposit={deposit} payment={payment} minimum={minimum} mode={savingsMode} curve={curve} />
         </div>}

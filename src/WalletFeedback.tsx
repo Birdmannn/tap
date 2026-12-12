@@ -1,19 +1,24 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { Wallet } from './wallet'
 import { feedbackDuration, feedbackMessage } from './feedback'
 import { useTreasuryDraft } from './treasuryDraft'
 
-export default function WalletFeedback({ wallet }: { wallet: Wallet }) {
+export default function WalletFeedback({ wallet, paused = false }: { wallet: Wallet; paused?: boolean }) {
   const draft = useTreasuryDraft()
   const confirmation = draft.confirmation
   const message = confirmation ? 'quitting? you will lose all changes.' : feedbackMessage(wallet)
   const { connecting, feedbackId, dismissFeedback } = wallet
+  const deadline = useRef(0)
   useEffect(() => {
-    if (confirmation || connecting || !message) return
-    const timer = window.setTimeout(dismissFeedback, feedbackDuration(message))
+    deadline.current = Date.now() + feedbackDuration(message)
+  }, [message, feedbackId])
+  useEffect(() => {
+    if (confirmation || connecting || !message || paused) return
+    const remaining = deadline.current - Date.now()
+    const timer = window.setTimeout(dismissFeedback, remaining > 0 ? remaining : 500)
     return () => window.clearTimeout(timer)
-  }, [confirmation, connecting, message, feedbackId, dismissFeedback])
+  }, [confirmation, connecting, message, feedbackId, dismissFeedback, paused])
   if (!message) return null
   const tone = confirmation ? ' wallet-feedback-confirmation' : wallet.error ? ' wallet-feedback-error' : wallet.notice ? ` wallet-feedback-${wallet.noticeTone}` : ''
   return <div className={`wallet-feedback app-toast${tone}`} role={!confirmation && wallet.error ? 'alert' : 'status'}>

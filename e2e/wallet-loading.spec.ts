@@ -8,7 +8,7 @@ for (const width of [1440, 390]) {
     await page.goto('/e2e/fixtures/treasury.html?wallet&load=empty', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('status', { name: 'Loading treasuries' })).toBeVisible()
     await page.clock.runFor(1000)
-    await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
+    await expect(page.locator('.wallet-commence')).toBeVisible()
     await expect(page.locator('.app-toast')).toHaveText('no treasuries found')
     await expect(page.locator('.header-content .wallet-feedback')).toHaveText('no treasuries found')
     await expect(page.locator('.header-content-row')).toBeVisible()

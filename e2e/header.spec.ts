@@ -57,7 +57,8 @@ test('touch toggles the disclosure and reduced motion removes transitions', asyn
   await trigger.tap()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
   await trigger.tap()
-  await page.locator('h1').tap()
+  const heading = (await page.locator('h1').boundingBox())!
+  await page.touchscreen.tap(heading.x + heading.width / 2, heading.y + heading.height / 2)
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
   await context.close()
 })

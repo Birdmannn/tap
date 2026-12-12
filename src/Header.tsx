@@ -10,10 +10,12 @@ import { useTreasuryDraft } from './treasuryDraft'
 
 export default function Header({ wallet, pathname, setupRef, onNavigate = navigate }: { wallet: Wallet; pathname: string; setupRef?: RefCallback<HTMLDivElement>; onNavigate?: (path: AppPath) => void }) {
   const draft = useTreasuryDraft()
+  const { feedbackId, connecting, dismissFeedback } = wallet
   const [activeItem, setActiveItem] = useState<'about' | null>(null)
   const [compact, setCompact] = useState(() => window.scrollY > 24)
   const headerRef = useRef<HTMLElement>(null)
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
+  const [hovered, setHovered] = useState(false)
   const hasFeedback = draft.confirmation || (Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback)
   const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address) && !draft.suspended
   const expanded = setupOpen || activeItem !== null || hasFeedback
@@ -26,6 +28,15 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   const motionTarget = useRef<DOMRect | null>(null)
   const motionDirection = useRef<'opening' | 'closing' | null>(null)
   const previousSetupOpen = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!expanded) return
+    const main = headerRef.current?.closest('.shell')?.querySelector('main')
+    if (!main) return
+    const wasInert = main.inert
+    main.inert = true
+    return () => { main.inert = wasInert }
+  }, [expanded])
 
   useLayoutEffect(() => {
     const header = headerRef.current
@@ -156,7 +167,8 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
 
   function closePanel() {
     setActiveItem(null)
-    setHiddenFeedback(wallet.feedbackId)
+    setHiddenFeedback(feedbackId)
+    if (!connecting) dismissFeedback()
   }
 
   function followLink(event: MouseEvent<HTMLAnchorElement>, path: AppPath) {
@@ -228,24 +240,36 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !headerRef.current?.contains(event.target)) {
+        if (event.target instanceof Element && event.target.closest('.header-backdrop')) return
         setActiveItem(null)
+        setHiddenFeedback(feedbackId)
+        if (!connecting) dismissFeedback()
         if (setupOpen) {
-          setHiddenFeedback(wallet.feedbackId)
+          setHiddenFeedback(feedbackId)
           draft.requestExit('/wallet')
         }
       }
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [setupOpen, draft, wallet.feedbackId])
+  }, [setupOpen, draft, feedbackId, connecting, dismissFeedback])
 
   return <div className="header-space">
-    <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true" />
+    <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true"
+      onPointerDown={event => { event.preventDefault(); event.stopPropagation() }}
+      onClick={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        closePanel()
+        if (setupOpen) draft.requestExit('/wallet')
+      }}
+    />
     <header
       ref={headerRef}
       className={`app-header${expanded ? ' app-header-expanded' : ''}${compact ? ' app-header-compact' : ''}${wallet.address ? ' app-header-connected' : ''}${setupOpen ? ' app-header-setup' : ''}`}
+      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true) }}
       onPointerLeave={event => {
-        if (event.pointerType === 'mouse') setActiveItem(null)
+        if (event.pointerType === 'mouse') { setHovered(false); setActiveItem(null) }
       }}
       onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setActiveItem(null)
@@ -329,7 +353,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
               <a href="https://github.com/Birdmannn/tap" target="_blank" rel="noopener noreferrer">github</a>
             </div>
           </div>
-          {hasFeedback && <WalletFeedback wallet={wallet} />}
+          {hasFeedback && <WalletFeedback wallet={wallet} paused={hovered} />}
         </div>
       </div>
       <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label="Treasury setup" aria-hidden={!setupOpen} inert={!setupOpen} />
