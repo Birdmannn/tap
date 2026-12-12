@@ -601,6 +601,9 @@ footer { background: #000; padding-inline: 24px; }
 .flow-form-actions > div { display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .header-setup-surface .form-action-icon { width: var(--header-height); height: var(--header-height); flex: 0 0 var(--header-height); min-height: var(--header-height); padding: 0; border: 0; background: transparent; color: #fff; }
 .header-setup-surface .form-action-icon:hover { background: transparent; transform: none; }
+/* Check and X end at y=17 and y=18, versus reset's y=21 in a 24px viewBox. */
+.flow-review-icon::after { bottom: calc(34.375% - .14em); }
+.flow-cancel-icon::after { bottom: calc(31.875% - .14em); }
 .flow-form-actions .flow-help { margin-bottom: 0; }
 @media (max-width: 760px) {
   .flow-section { grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding-top: 24px; }

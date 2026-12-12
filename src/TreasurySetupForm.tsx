@@ -161,8 +161,8 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
       </div>
     </section>
     <div className="treasury-actions flow-form-actions">
-      <div><button className="header-mark header-icon form-action-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">Check your plan, storage cost and fee before approving anything in JoyID.</p></div>
-      <div><button className="header-mark header-icon form-action-icon" type="button" aria-label="Cancel" title="cancel" disabled={busy} onClick={onCancel} aria-describedby="flow-cancel-help"><X strokeWidth={2.5} aria-hidden="true" /></button><p id="flow-cancel-help" className="flow-help">Close setup. If you made changes, you can return to them or quit.</p></div>
+      <div><button className="header-mark header-icon form-action-icon flow-review-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">Check your plan, storage cost and fee before approving anything in JoyID.</p></div>
+      <div><button className="header-mark header-icon form-action-icon flow-cancel-icon" type="button" aria-label="Cancel" title="cancel" disabled={busy} onClick={onCancel} aria-describedby="flow-cancel-help"><X strokeWidth={2.5} aria-hidden="true" /></button><p id="flow-cancel-help" className="flow-help">Close setup. If you made changes, you can return to them or quit.</p></div>
     </div>
   </form>
 }
