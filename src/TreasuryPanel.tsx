@@ -1,10 +1,10 @@
-import { ArrowUpRight, Plus, RefreshCw, RotateCcw } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, LoaderCircle, Plus, RefreshCw, RotateCcw, Save } from 'lucide-react'
 import type { Wallet } from './wallet'
 import { explorerURL, network } from './wallet'
 import { formatAmount, intervals, isFundingPlan } from './treasury'
 import TreasurySetupForm from './TreasurySetupForm'
-import type { TreasuryPlan, TreasuryReview } from './treasury'
-import type { useTreasuries } from './useTreasuries'
+import type { FundingPlan, TreasuryPlan, TreasuryReview } from './treasury'
+import type { TreasuryManager } from './treasuryManager'
 import type { AppPath } from './navigation'
 import { useTreasuryDraft } from './treasuryDraft'
 
@@ -19,6 +19,11 @@ function PlanFacts({ plan }: { plan: TreasuryPlan }) {
       <div><dt>Initial deposit minimum</dt><dd>{formatAmount(plan.initialDeposit)} CKB</dd></div>
       <div><dt>Starting payment per delivery</dt><dd>{formatAmount(plan.payment)} CKB</dd></div>
       <div><dt>Planned start</dt><dd>{plan.startMode === 'cap' ? 'When the deposit minimum is reached' : `After ${new Date(plan.startAt * 1000).toLocaleString()} and the deposit minimum`}</dd></div>
+      {plan.wait && <>
+        <div><dt>Wait from first deposit</dt><dd>{plan.wait.seconds % 86400 === 0 ? `${plan.wait.seconds / 86400} days` : plan.wait.seconds % 3600 === 0 ? `${plan.wait.seconds / 3600} hours` : `${plan.wait.seconds / 60} minutes`}</dd></div>
+        <div><dt>Fallback while minimum is unmet</dt><dd>{formatAmount(plan.wait.rate)}% of remaining funds per minute</dd></div>
+        <div><dt>Fallback rounding floor</dt><dd>0.00000001 CKB per minute</dd></div>
+      </>}
       <div><dt>Savings</dt><dd>{plan.savings ? `${plan.savings.mode} · ${plan.savings.curve === 'steep' ? 'steep, then steady' : 'linear'}` : 'Off · fixed payments'}</dd></div>
       {plan.savings && <div><dt>Minimum payment per delivery</dt><dd>{formatAmount(plan.savings.minimum)} CKB</dd></div>}
     </> : <>
@@ -52,11 +57,29 @@ function Review({ review, busy, onApprove, onBack }: { review: TreasuryReview; b
   </section>
 }
 
+function BrowserReview({ plan, busy, onSave, onBack }: { plan: FundingPlan; busy: boolean; onSave: () => void; onBack: () => void }) {
+  return <section className="treasury-review" aria-labelledby="browser-review-title">
+    <span className="treasury-kicker">review</span>
+    <h3 id="browser-review-title">Check your treasury setup.</h3>
+    <dl className="treasury-facts"><div><dt>Treasury</dt><dd>{plan.name}</dd></div><PlanFacts plan={plan} /></dl>
+    <p>Your treasury details will be saved in this browser, ready to view in your list.</p>
+    <p className="treasury-review-note">This saves a plan. A deposit address and automatic payments are not active.</p>
+    <div className="treasury-actions flow-form-actions">
+      <div><button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="Back" title="back" aria-describedby="review-back-help" disabled={busy} onClick={onBack}><ArrowLeft strokeWidth={2.5} aria-hidden="true" /></button><p className="flow-help" id="review-back-help">Return to the form and keep your changes.</p></div>
+      <div><button type="button" className="header-mark header-icon form-action-icon" aria-label={busy ? 'Saving…' : 'Save treasury'} title={busy ? 'saving…' : 'save treasury'} aria-describedby="review-save-help" disabled={busy} onClick={onSave}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Save strokeWidth={2.5} aria-hidden="true" />}</button><p className="flow-help" id="review-save-help">Save this treasury in this browser.</p></div>
+    </div>
+  </section>
+}
+
 export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
-  wallet: Wallet; treasury: ReturnType<typeof useTreasuries>; mode: 'wallet' | 'setup'; onNavigate: (path: AppPath) => void
+  wallet: Wallet; treasury: TreasuryManager; mode: 'wallet' | 'setup'; onNavigate: (path: AppPath) => void
 }) {
   const draft = useTreasuryDraft()
-  const editing = mode === 'setup' && !treasury.recovering && !treasury.pending.some(record => record.action === 'create')
+  const browser = treasury.storageMode === 'browser'
+  const hasPending = treasury.storageMode === 'chain' && treasury.pending.length > 0
+  const creationPending = treasury.storageMode === 'chain' && treasury.pending.some(record => record.action === 'create')
+  const available = browser || network === 'testnet'
+  const editing = mode === 'setup' && !treasury.recovering && !creationPending
   async function copyAddress(address: string) {
     try { await navigator.clipboard.writeText(address); wallet.notify('Treasury address copied.') }
     catch { wallet.notify('Copy failed. Select and copy the treasury address.', 'error') }
@@ -65,24 +88,27 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
   return <section className="treasury-panel" aria-labelledby="treasuries-title">
     <div className="treasury-section-heading">
       <div>{mode === 'wallet' && <span className="treasury-kicker">your next rhythm</span>}<h2 id="treasuries-title">{mode === 'setup' ? 'New treasury' : 'Treasuries'}</h2></div>
-      {network === 'testnet' && <div className="treasury-actions">
+      {available && <div className="treasury-actions">
         {mode === 'setup' ? <button type="button" className="header-mark header-icon form-action-icon" aria-label="reset" title="reset" disabled={treasury.busy || (!editing && !treasury.review)} onClick={() => { treasury.cancelReview(); draft.reset() }}><RotateCcw strokeWidth={2.5} aria-hidden="true" /></button>
           : <button className="secondary treasury-icon-button" aria-label="Refresh treasuries" title="refresh treasuries" disabled={treasury.loading || treasury.busy} onClick={() => void treasury.refreshAll()}><RefreshCw size={17} aria-hidden="true" /></button>}
-        {mode === 'wallet' && treasury.accounts.length > 0 && <button className="primary" disabled={treasury.busy || treasury.storageError || treasury.pending.some(record => record.action === 'create')} onClick={() => onNavigate('/wallet/setup')}><Plus size={17} aria-hidden="true" />New treasury</button>}
+        {mode === 'wallet' && treasury.accounts.length > 0 && <button className="primary" disabled={treasury.busy || treasury.storageError || creationPending} onClick={() => onNavigate('/wallet/setup')}><Plus size={17} aria-hidden="true" />New treasury</button>}
       </div>}
     </div>
     <div className="treasury-stage-note">
-      <strong>{network === 'testnet' ? 'Testnet setup · owner controlled' : 'Treasury setup is available on testnet.'}</strong>
-      <p>{network === 'testnet' ? 'Created treasuries are view-only in Tap. Your destruction plan is saved with the treasury. On-chain restrictions, salary limits, and Fiber payments are still being built. Only testnet CKB is supported.' : 'Salary enforcement is still being built. Mainnet treasury creation is not available yet.'}</p>
+      <strong>{browser ? 'Saved in this browser' : network === 'testnet' ? 'Testnet setup · owner controlled' : 'Treasury setup is available on testnet.'}</strong>
+      <p>{browser ? 'Treasury details stay on this browser and device. These saved plans do not hold funds or send payments. Clearing browser data removes them.' : network === 'testnet' ? 'Created treasuries are view-only in Tap. Your destruction plan is saved with the treasury. On-chain restrictions, salary limits, and Fiber payments are still being built. Only testnet CKB is supported.' : 'Salary enforcement is still being built. Mainnet treasury creation is not available yet.'}</p>
     </div>
-    {treasury.storageError && <p className="treasury-empty">Saved transaction history needs attention. Keep this browser data and check your CKB activity before trying another setup.</p>}
-    {mode === 'setup' && (editing || treasury.review) && network === 'testnet' && <TreasurySetupForm
+    {treasury.storageError && <p className="treasury-empty">{browser ? 'Browser-saved treasuries could not be read. Allow browser storage and retry.' : 'Saved transaction history needs attention. Keep this browser data and check your CKB activity before trying another setup.'}</p>}
+    {mode === 'setup' && (editing || treasury.review) && available && <TreasurySetupForm
+      storageMode={treasury.storageMode}
       busy={treasury.busy} blocked={treasury.storageError}
-      review={treasury.review ? <Review review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={treasury.cancelReview} /> : null}
+      review={treasury.review ? treasury.storageMode === 'browser'
+        ? <BrowserReview plan={treasury.review} busy={treasury.busy} onSave={treasury.approve} onBack={treasury.cancelReview} />
+        : <Review review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={treasury.cancelReview} /> : null}
       onPrepare={plan => { void treasury.prepare(plan) }} onCancel={() => onNavigate('/wallet')}
       onError={message => wallet.notify(message, 'error')}
     />}
-    {treasury.pending.length > 0 && <div className="treasury-pending-list" aria-label="Transactions awaiting confirmation">
+    {treasury.storageMode === 'chain' && treasury.pending.length > 0 && <div className="treasury-pending-list" aria-label="Transactions awaiting confirmation">
       {treasury.pending.map(record => <article className="treasury-pending" key={record.hash}>
         <h3>{record.action === 'create' ? 'Creating your treasury' : 'Returning test CKB'}</h3>
         <p>{treasury.statuses[record.hash] || 'Checking transaction status.'}</p>
@@ -90,7 +116,7 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
         <div className="treasury-actions"><button className="secondary" disabled={treasury.busy} onClick={() => void treasury.checkPending()}>Check status</button>{record.action === 'create' && <button className="secondary" disabled={treasury.busy} onClick={() => void treasury.retry(record)}>Retry same transaction</button>}</div>
       </article>)}
     </div>}
-    {mode === 'wallet' && <div className="treasury-list" aria-busy={treasury.loading}>
+    {mode === 'wallet' && treasury.storageMode === 'chain' && <div className="treasury-list" aria-busy={treasury.loading}>
       {treasury.accounts.map(account => <article className="treasury-account" key={account.id} aria-label={`Treasury ${account.plan.name}`}>
         <span className="treasury-kicker">setup confirmed</span><h3>{account.plan.name}</h3>
         <dl className="treasury-facts">
@@ -104,6 +130,12 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
         </div>
       </article>)}
     </div>}
-    {mode === 'wallet' && network === 'testnet' && !treasury.accounts.length && !treasury.pending.length && <p className="treasury-empty">{treasury.loading ? 'Looking for your treasuries…' : treasury.loadError ? 'Treasury list unavailable. Use refresh to try again.' : 'Your confirmed treasuries will appear here.'}</p>}
+    {mode === 'wallet' && treasury.storageMode === 'browser' && <div className="treasury-list" aria-busy={treasury.loading}>
+      {treasury.accounts.map(account => <article className="treasury-account treasury-browser-account" data-storage="browser" key={account.id} aria-label={`Treasury ${account.plan.name}`}>
+        <span className="treasury-kicker">saved in this browser</span><h3>{account.plan.name}</h3>
+        <dl className="treasury-facts"><PlanFacts plan={account.plan} /><div><dt>Saved</dt><dd><time dateTime={new Date(account.createdAt).toISOString()}>{new Date(account.createdAt).toLocaleString()}</time></dd></div></dl>
+      </article>)}
+    </div>}
+    {mode === 'wallet' && available && !treasury.accounts.length && !hasPending && <p className="treasury-empty">{treasury.loading ? 'Looking for your treasuries…' : treasury.loadError ? 'Treasury list unavailable. Use refresh to try again.' : browser ? 'Your saved treasuries will appear here.' : 'Your confirmed treasuries will appear here.'}</p>}
   </section>
 }

@@ -4,20 +4,46 @@ import type { AppPath } from './navigation'
 import WalletPage from './WalletPage'
 import { TreasuryContent } from './TreasuryPanel'
 import { useTreasuries } from './useTreasuries'
+import { useBrowserTreasuries } from './useBrowserTreasuries'
+import type { TreasuryManager } from './treasuryManager'
+import { treasuryStorageMode } from './treasuryStorageMode'
 import { useTreasuryDraft } from './treasuryDraft'
 
-export default function TreasuryWorkspace({ wallet, pathname, setupTarget, onNavigate = navigate }: {
-  wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; onNavigate?: (path: AppPath) => void
+interface WorkspaceProps {
+  wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; onNavigate: (path: AppPath) => void
+}
+
+export default function TreasuryWorkspace({ storageMode = treasuryStorageMode, onNavigate = navigate, ...props }: Omit<WorkspaceProps, 'onNavigate'> & {
+  onNavigate?: (path: AppPath) => void; storageMode?: 'browser' | 'chain'
 }) {
+  const Workspace = storageMode === 'browser' ? BrowserWorkspace : ChainWorkspace
+  return <Workspace key={`${storageMode}:${props.wallet.client.addressPrefix}:${props.wallet.address}`} {...props} onNavigate={onNavigate} />
+}
+
+function BrowserWorkspace(props: WorkspaceProps) {
+  const draft = useTreasuryDraft()
+  const treasury = useBrowserTreasuries(props.wallet, () => {
+    draft.reset()
+    if (props.pathname === '/wallet/setup') props.onNavigate('/wallet')
+  })
+  return <WorkspaceView {...props} treasury={{ ...treasury, storageMode: 'browser' }} />
+}
+
+function ChainWorkspace(props: WorkspaceProps) {
+  const draft = useTreasuryDraft()
+  const treasury = useTreasuries(props.wallet, () => {
+    draft.reset()
+    if (props.pathname === '/wallet/setup') props.onNavigate('/wallet')
+  })
+  return <WorkspaceView {...props} treasury={{ ...treasury, storageMode: 'chain' }} />
+}
+
+function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: WorkspaceProps & { treasury: TreasuryManager }) {
   const draft = useTreasuryDraft()
   const { registerSuspension, reset } = draft
   const scrollOffset = useRef(0)
   const lastField = useRef<HTMLElement | null>(null)
   const draftRevision = useRef(draft.revision)
-  const treasury = useTreasuries(wallet, () => {
-    reset()
-    if (pathname === '/wallet/setup') onNavigate('/wallet')
-  })
   const currentTreasury = useRef(treasury)
   useLayoutEffect(() => { currentTreasury.current = treasury })
   useLayoutEffect(() => {
@@ -27,9 +53,10 @@ export default function TreasuryWorkspace({ wallet, pathname, setupTarget, onNav
     })
     return () => { registerSuspension(null); reset() }
   }, [registerSuspension, reset, setupTarget])
+  const creationPending = treasury.storageMode === 'chain' && treasury.pending.some(record => record.action === 'create')
   useEffect(() => {
-    if (treasury.pending.some(record => record.action === 'create')) reset()
-  }, [treasury.pending, reset])
+    if (creationPending) reset()
+  }, [creationPending, reset])
   const changePage = (path: AppPath) => {
     if (path !== '/wallet/setup' && pathname === '/wallet/setup') { draft.requestExit(path); return }
     if (path === '/wallet/setup' && draft.confirmation) { draft.resume(); return }

@@ -138,6 +138,6 @@ export function Harness() {
 
 export function FixturePage({ wallet, pathname, setupTarget, setupRef, onNavigate }: { wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; setupRef: (element: HTMLDivElement | null) => void; onNavigate: (path: AppPath) => void }) {
   const draft = useTreasuryDraft()
-  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && wallet.address && !draft.suspended ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setupRef} onNavigate={onNavigate} /><main>{wallet.address ? (isWalletPath(pathname) ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
+  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && wallet.address && !draft.suspended ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setupRef} onNavigate={onNavigate} /><main>{wallet.address ? (isWalletPath(pathname) ? <TreasuryWorkspace storageMode={new URLSearchParams(location.search).get('storage') === 'browser' ? 'browser' : 'chain'} wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
 }
 createRoot(document.getElementById('root')!).render(<Harness />)

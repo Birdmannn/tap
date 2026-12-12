@@ -2,11 +2,12 @@ import type { Wallet } from './wallet'
 import { network } from './wallet'
 import WalletControls from './WalletControls'
 import { TreasuryContent } from './TreasuryPanel'
-import type { useTreasuries } from './useTreasuries'
+import type { TreasuryManager } from './treasuryManager'
 import type { AppPath } from './navigation'
 
-export default function WalletPage({ wallet, treasury, onNavigate, setupOpen = false }: { wallet: Wallet; treasury: ReturnType<typeof useTreasuries>; onNavigate: (path: AppPath) => void; setupOpen?: boolean }) {
-  const gated = network === 'testnet' && !treasury.accounts.length && !treasury.pending.length
+export default function WalletPage({ wallet, treasury, onNavigate, setupOpen = false }: { wallet: Wallet; treasury: TreasuryManager; onNavigate: (path: AppPath) => void; setupOpen?: boolean }) {
+  const pending = treasury.storageMode === 'chain' && treasury.pending.length > 0
+  const gated = (treasury.storageMode === 'browser' || network === 'testnet') && !treasury.accounts.length && !pending
   const gateState = treasury.loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
   return <>
     <div className={`wallet-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={gated && treasury.loading} inert={setupOpen} aria-hidden={setupOpen}>

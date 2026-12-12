@@ -24,6 +24,8 @@ async function openJoyId(page: Page, source = 'Connect with JoyID') {
   const popup = await opening
   await popup.waitForURL(url => url.origin === origin, { waitUntil: 'domcontentloaded' })
   expect(new URL(popup.url()).origin).toBe(origin)
+  // Expiry checks exercise an unhovered header; hover deliberately holds toasts.
+  await page.mouse.move(0, 0)
   return popup
 }
 async function respond(popup: Page, data: unknown) {
@@ -60,6 +62,7 @@ test('header connects through the SDK popup, displays address, and disconnects',
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 1000))
   await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click()
+  await page.mouse.move(0, 0)
   await expect(panel.getByRole('status')).toHaveText('joyid disconnected')
   await expect(panel.getByRole('status').locator(':scope > span')).toHaveCSS('color', 'rgb(245, 158, 11)')
   await page.clock.runFor(2999)
@@ -151,6 +154,7 @@ test('repeated connections reopen the info panel without replacing its constant 
     await page.keyboard.press('Escape')
     await expect(page.getByRole('button', { name: 'About Tap' })).toHaveAttribute('aria-expanded', 'false')
     await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click()
+    await page.mouse.move(0, 0)
     await expect(page).toHaveURL(/\/$/)
   }
 })
@@ -297,6 +301,7 @@ for (const width of [1440, 390]) {
     }
 
     await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).click()
+    await page.mouse.move(0, 0)
     await expect(page).toHaveURL(/\/$/)
     await expect(header).toHaveClass(/app-header-compact/)
     await expect(page.locator('#header-panel').getByRole('status')).toHaveText('joyid disconnected')

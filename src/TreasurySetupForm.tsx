@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
 import { Check, ChevronDown, LoaderCircle, X } from 'lucide-react'
-import { formatAmount, intervals, parseAmount } from './treasury'
+import { DEFAULT_WAIT_RATE, DEFAULT_WAIT_SECONDS, formatAmount, intervals, parseAmount, parseWaitRate } from './treasury'
 import type { FundingPlan, SavingsPolicy } from './treasury'
-import { paymentForBalance } from './treasuryFlow'
+import { fallbackPaymentForBalance, paymentForBalance } from './treasuryFlow'
+
+const waitUnits = { minute: 60, hour: 3600, day: 86400 } as const
 
 function Choices<T extends string>({ title, help, name, value, options, disabled, onChange }: {
   title: string; help: string; name: string; value: T; disabled: boolean; onChange: (value: T) => void
@@ -65,7 +67,19 @@ function CurvePreview({ deposit, payment, minimum, mode, curve }: { deposit: str
   </figure>
 }
 
-export default function TreasurySetupForm({ busy, blocked, review, onPrepare, onCancel, onError }: {
+function WaitExample({ deposit, rate }: { deposit: string; rate: string }) {
+  let example: { balance: string; payment: string } | null = null
+  try {
+    const reference = parseAmount(deposit)
+    const balance = reference / 2n
+    const plan: FundingPlan = { name: 'Waiting', initialDeposit: reference.toString(), payment: '1', interval: 60, startMode: 'cap', startAt: 0, savings: null, destroyAt: null, wait: { seconds: DEFAULT_WAIT_SECONDS, rate: parseWaitRate(rate) } }
+    if (balance > 0n) example = { balance: formatAmount(balance), payment: formatAmount(fallbackPaymentForBalance(plan, balance)) }
+  } catch { /* The explanatory example waits for valid amounts. */ }
+  return <p className="flow-help flow-wait-note">{example && <>For example, with {example.balance} CKB still below your minimum, the first fallback minute would release {example.payment} CKB. </>}Each minute uses the remaining balance, with a floor of 0.00000001 CKB (one shannon) so rounding cannot trap the last funds. Adding funds does not restart the wait. The normal plan takes over once the funding minimum is reached; any chosen start time is still respected. There is no refund option.</p>
+}
+
+export default function TreasurySetupForm({ busy, blocked, review, onPrepare, onCancel, onError, storageMode = 'chain' }: {
+  storageMode?: 'browser' | 'chain'
   busy: boolean; blocked: boolean; review: ReactNode; onPrepare: (plan: FundingPlan) => void; onCancel: () => void; onError: (message: string) => void
 }) {
   const [name, setName] = useState('')
@@ -75,6 +89,9 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
   const [customInterval, setCustomInterval] = useState('60')
   const [startMode, setStartMode] = useState<FundingPlan['startMode']>('cap')
   const [starts, setStarts] = useState('')
+  const [waitDuration, setWaitDuration] = useState(String(DEFAULT_WAIT_SECONDS / 86400))
+  const [waitUnit, setWaitUnit] = useState<keyof typeof waitUnits>('day')
+  const [waitRate, setWaitRate] = useState(DEFAULT_WAIT_RATE)
   const [savings, setSavings] = useState(false)
   const [savingsMode, setSavingsMode] = useState<SavingsPolicy['mode']>('capped')
   const [curve, setCurve] = useState<SavingsPolicy['curve']>('linear')
@@ -93,6 +110,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
         name, initialDeposit: parseAmount(deposit).toString(), payment: parseAmount(payment).toString(),
         interval: frequency === 'custom' ? Number(customInterval) : intervals[frequency as keyof typeof intervals],
         startMode, startAt, destroyAt,
+        wait: { seconds: Number(waitDuration) * waitUnits[waitUnit], rate: parseWaitRate(waitRate) },
         savings: savings ? { mode: savingsMode, curve, minimum: parseAmount(minimum).toString() } : null,
       })
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Check your treasury details.') }
@@ -100,14 +118,14 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
 
   if (review) return review
   return <form className="treasury-form treasury-flow-form" aria-label="New treasury" onSubmit={submit}>
-    <p className="flow-intro">A little now. A little later.<span>Set the rhythm your income will follow. Your plan is public on CKB testnet.</span></p>
+    <p className="flow-intro">A little now. A little later.<span>Set the rhythm your income will follow. {storageMode === 'browser' ? 'Your plan will be saved in this browser.' : 'Your plan is public on CKB testnet.'}</span></p>
     <section className="flow-section" aria-labelledby="flow-funding-title">
       <span className="flow-section-number" aria-hidden="true">01</span>
       <div className="flow-section-body"><h3 id="flow-funding-title">give it a beginning.</h3>
-        <Field id="treasury-name" label="Treasury name" help="A name to help you recognise this treasury. Anyone can read it, so leave out private details.">
+        <Field id="treasury-name" label="Treasury name" help={storageMode === 'browser' ? 'A name to help you recognise this treasury in your saved list.' : 'A name to help you recognise this treasury. Anyone can read it, so leave out private details.'}>
           <input id="treasury-name" aria-describedby="treasury-name-help" autoComplete="off" maxLength={64} required value={name} onChange={event => setName(event.target.value)} placeholder="My next chapter" disabled={busy} />
         </Field>
-        <Field id="treasury-deposit" label="Initial deposit minimum (CKB)" help="Payments wait until confirmed deposits reach this amount. This starts the plan once; going below it later will not stop payments. Setup storage and fees do not count.">
+        <Field id="treasury-deposit" label="Initial deposit minimum (CKB)" help="Regular payments wait until confirmed funds reach this balance. If it stays below this minimum, the wait option below provides tiny fallback payments. Once the normal plan starts, going below the minimum will not stop it. Setup storage and fees do not count.">
           <div className="flow-amount"><NumericInput id="treasury-deposit" aria-describedby="treasury-deposit-help" autoComplete="off" required value={deposit} onValueChange={setDeposit} placeholder="1000" disabled={busy} /><span aria-hidden="true">CKB</span></div>
         </Field>
       </div>
@@ -128,13 +146,27 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
         {frequency === 'custom' && <Field id="treasury-custom" label="Seconds between deliveries" help="Choose a whole number of seconds, from 1 second to 365 days (31,536,000 seconds).">
           <NumericInput id="treasury-custom" aria-describedby="treasury-custom-help" integer autoComplete="off" required value={customInterval} onValueChange={setCustomInterval} disabled={busy} />
         </Field>}
-        <Choices title="Planned start" help="Choose what starts the clock. The initial deposit minimum is required for either option." name="treasury-start-mode" value={startMode} disabled={busy} onChange={setStartMode} options={[
+        <Choices title="Planned start" help="Choose what starts the normal payment clock. The initial deposit minimum is required for either option; fallback payments are explained below." name="treasury-start-mode" value={startMode} disabled={busy} onChange={setStartMode} options={[
           { value: 'cap', label: 'start-cap', help: 'Start as soon as confirmed funds reach your initial deposit minimum.' },
           { value: 'time', label: 'start time', help: 'Wait for your chosen time and the deposit minimum. If funding arrives late, start then.' },
         ]} />
-        {startMode === 'time' && <Field id="treasury-start" label="Start time" help="Choose a future time in your local timezone. No payment is due before this time or before the treasury is funded.">
+        {startMode === 'time' && <Field id="treasury-start" label="Start time" help="Choose a future time in your local timezone. Normal payments also require the deposit minimum. Tiny fallback payments may start after the wait if funding stays below that minimum, but never before this chosen time.">
           <input id="treasury-start" aria-describedby="treasury-start-help" type="datetime-local" required value={starts} onChange={event => setStarts(event.target.value)} disabled={busy} />
         </Field>}
+        <div className="treasury-form-grid flow-wait-fields">
+          <Field id="treasury-wait" label="Wait" help="How long to wait from the first confirmed deposit. If the initial deposit minimum is still unmet, tiny fallback payments become due every minute after this wait. Choose between one minute and 365 days.">
+            <div className="flow-wait-duration">
+              <NumericInput id="treasury-wait" aria-describedby="treasury-wait-help" integer autoComplete="off" required value={waitDuration} onValueChange={setWaitDuration} disabled={busy} />
+              <div className="flow-select"><select aria-label="Wait unit" aria-describedby="treasury-wait-help" value={waitUnit} onChange={event => setWaitUnit(event.target.value as keyof typeof waitUnits)} disabled={busy}>
+                <option value="minute">minutes</option><option value="hour">hours</option><option value="day">days</option>
+              </select><ChevronDown size={16} strokeWidth={2.5} aria-hidden="true" /></div>
+            </div>
+          </Field>
+          <Field id="treasury-wait-rate" label="Fallback per minute (%)" help="A very small percentage of the remaining balance, paid only while the initial minimum is unmet. Default: 0.000001% per minute. Allowed: 0.00000001% to 0.0001%. The first fallback payment is one full minute after the wait, and never before a chosen start time.">
+            <div className="flow-amount"><NumericInput id="treasury-wait-rate" aria-describedby="treasury-wait-rate-help" autoComplete="off" required value={waitRate} onValueChange={setWaitRate} disabled={busy} /><span aria-hidden="true">%</span></div>
+          </Field>
+        </div>
+        <WaitExample deposit={deposit} rate={waitRate} />
       </div>
     </section>
     <section className="flow-section" aria-labelledby="flow-savings-title">
@@ -172,7 +204,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
       </div>
     </section>
     <div className="treasury-actions flow-form-actions">
-      <div><button className="header-mark header-icon form-action-icon flow-review-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">Check your plan, storage cost and fee before approving anything in JoyID.</p></div>
+      <div><button className="header-mark header-icon form-action-icon flow-review-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">{storageMode === 'browser' ? 'Check your plan before saving it in this browser.' : 'Check your plan, storage cost and fee before approving anything in JoyID.'}</p></div>
       <div><button className="header-mark header-icon form-action-icon flow-cancel-icon" type="button" aria-label="Cancel" title="cancel" disabled={busy} onClick={onCancel} aria-describedby="flow-cancel-help"><X strokeWidth={2.5} aria-hidden="true" /></button><p id="flow-cancel-help" className="flow-help">Close setup. If you made changes, you can return to them or quit.</p></div>
     </div>
   </form>

@@ -20,6 +20,25 @@ export interface SavingsPolicy {
   minimum: string
 }
 
+export interface WaitPolicy {
+  seconds: number
+  // Percentage with eight decimal places, encoded as an integer string.
+  rate: string
+}
+
+export const DEFAULT_WAIT_SECONDS = 30 * 86400
+export const DEFAULT_WAIT_RATE = '0.000001'
+export const WAIT_RATE_DENOMINATOR = 10_000_000_000n
+export const MAX_WAIT_RATE = 10_000n // 0.0001% per minute.
+
+export function parseWaitRate(value: string): string {
+  if (!/^(0|[1-9]\d*)(\.\d{1,8})?$/.test(value)) throw new Error('Enter a fallback percentage with up to 8 decimal places.')
+  const [whole, fraction = ''] = value.split('.')
+  const rate = BigInt(whole) * 100_000_000n + BigInt(fraction.padEnd(8, '0'))
+  if (rate < 1n || rate > MAX_WAIT_RATE) throw new Error('Choose a fallback rate between 0.00000001% and 0.0001% per minute.')
+  return rate.toString()
+}
+
 export interface FundingPlan {
   name: string
   initialDeposit: string
@@ -28,6 +47,8 @@ export interface FundingPlan {
   startMode: 'cap' | 'time'
   startAt: number
   savings: SavingsPolicy | null
+  // Absent only on existing v3 plans. New setup always records a wait policy.
+  wait?: WaitPolicy
   destroyAt: number | null
 }
 
@@ -36,7 +57,7 @@ export function isFundingPlan(plan: TreasuryPlan): plan is FundingPlan { return 
 
 interface StateData {
   protocol: typeof MARKER
-  version: 1 | 2 | 3
+  version: 1 | 2 | 3 | 4
   mode: 'owner-controlled'
   owner: string
   plan: TreasuryPlan
@@ -105,7 +126,14 @@ export function validatePlan(value: TreasuryPlan): TreasuryPlan {
       if (BigInt(policy.minimum) > BigInt(value.payment)) throw new Error('The minimum payment cannot exceed the starting payment.')
       savings = { mode: policy.mode, curve: policy.curve, minimum: policy.minimum }
     }
-    return { name, initialDeposit: value.initialDeposit, payment: value.payment, interval: value.interval, startMode: value.startMode, startAt: value.startAt, savings, destroyAt: value.destroyAt }
+    let wait: WaitPolicy | undefined
+    if (value.wait !== undefined) {
+      const policy = value.wait
+      if (!policy || !Number.isSafeInteger(policy.seconds) || policy.seconds < 60 || policy.seconds > 31_536_000) throw new Error('Choose a wait between one minute and 365 days.')
+      if (typeof policy.rate !== 'string' || !/^[1-9]\d*$/.test(policy.rate) || BigInt(policy.rate) > MAX_WAIT_RATE) throw new Error('Choose a fallback rate between 0.00000001% and 0.0001% per minute.')
+      wait = { seconds: policy.seconds, rate: policy.rate }
+    }
+    return { name, initialDeposit: value.initialDeposit, payment: value.payment, interval: value.interval, startMode: value.startMode, startAt: value.startAt, savings, destroyAt: value.destroyAt, ...(wait ? { wait } : {}) }
   }
   validateAmount(value.budget)
   validateAmount(value.daily)
@@ -115,7 +143,7 @@ export function validatePlan(value: TreasuryPlan): TreasuryPlan {
 
 export function encodePlan(plan: TreasuryPlan, owner: string): ccc.Hex {
   if (!/^0x[0-9a-f]{64}$/i.test(owner)) throw new Error('Invalid treasury owner.')
-  const data: StateData = { protocol: MARKER, version: isFundingPlan(plan) ? 3 : 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
+  const data: StateData = { protocol: MARKER, version: isFundingPlan(plan) ? plan.wait === undefined ? 3 : 4 : 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
   return ccc.hexFrom(new TextEncoder().encode(JSON.stringify(data)))
 }
 
@@ -131,8 +159,9 @@ export function decodePlan(data: ccc.HexLike, owner: string): TreasuryPlan | und
     const bytes = ccc.bytesFrom(data)
     if (bytes.length > 2048) return
     const state = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as StateData
-    if (state.protocol !== MARKER || ![1, 2, 3].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
-    if (!state.plan || (state.version === 3) !== isFundingPlan(state.plan)) return
+    if (state.protocol !== MARKER || ![1, 2, 3, 4].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
+    if (!state.plan || (state.version >= 3) !== isFundingPlan(state.plan)) return
+    if (isFundingPlan(state.plan) && (state.version === 4) !== (state.plan.wait !== undefined)) return
     // Earlier plans had no destruction policy. Treat them conservatively as never.
     return validatePlan(state.version === 1 ? { ...state.plan, destroyAt: null } : state.plan)
   } catch { return undefined }
