@@ -32,7 +32,8 @@ function TapApp() {
       return connected
     },
   }
-  return <div className={`shell${walletPath ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address && !draft.suspended ? ' shell-setup' : ''}`}>
+  const configOpen = walletPath && Boolean(address) && draft.configId !== null
+  return <div className={`shell${walletPath ? ' shell-wallet' : ''}${(pathname === '/wallet/setup' || configOpen) && address && !draft.suspended ? ' shell-setup' : ''}${configOpen ? ' shell-config' : ''}`}>
     <Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} />
     <main>
       {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} setupTarget={setupTarget} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>

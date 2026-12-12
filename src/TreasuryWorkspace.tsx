@@ -8,6 +8,7 @@ import { useBrowserTreasuries } from './useBrowserTreasuries'
 import type { TreasuryManager } from './treasuryManager'
 import { treasuryStorageMode } from './treasuryStorageMode'
 import { useTreasuryDraft } from './treasuryDraft'
+import TreasuryConfiguration from './TreasuryConfiguration'
 
 interface WorkspaceProps {
   wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; onNavigate: (path: AppPath) => void
@@ -42,12 +43,18 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
   const draft = useTreasuryDraft()
   const { registerSuspension, reset } = draft
   const scrollOffset = useRef(0)
+  const configOrigin = useRef<{ id: string; y: number } | null>(null)
   const lastField = useRef<HTMLElement | null>(null)
   const draftRevision = useRef(draft.revision)
   const currentTreasury = useRef(treasury)
   useLayoutEffect(() => { currentTreasury.current = treasury })
   useLayoutEffect(() => {
     registerSuspension(() => {
+      if (configOrigin.current) {
+        // Restore before navigation captures the outgoing route's offset.
+        window.scrollTo({ top: configOrigin.current.y, behavior: 'instant' })
+        return
+      }
       scrollOffset.current = setupTarget?.scrollTop ?? 0
       currentTreasury.current.cancelSetup()
     })
@@ -64,22 +71,44 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
     onNavigate(path)
   }
   const setupRoute = pathname === '/wallet/setup'
-  const setupOpen = setupRoute && !draft.suspended
+  const configOpen = draft.configId !== null
+  const configuredTreasury = treasury.accounts.find(account => account.id === draft.configId)
+  const openConfig = (id: string) => {
+    configOrigin.current = { id, y: window.scrollY }
+    draft.openConfig(id)
+  }
+  useLayoutEffect(() => {
+    if (!configOpen && configOrigin.current) {
+      const origin = configOrigin.current
+      configOrigin.current = null
+      window.scrollTo({ top: origin.y, behavior: 'instant' })
+      document.querySelector<HTMLButtonElement>(`[data-treasury-id="${CSS.escape(origin.id)}"] button[aria-controls="header-setup-slot"]`)?.focus({ preventScroll: true })
+    }
+  }, [configOpen])
+  useEffect(() => {
+    if (configOpen && !treasury.loading && !configuredTreasury) draft.requestExit('/wallet')
+  }, [configOpen, configuredTreasury, treasury.loading, draft])
+  const setupOpen = (setupRoute || configOpen) && !draft.suspended
   useLayoutEffect(() => {
     if (draftRevision.current !== draft.revision) {
       draftRevision.current = draft.revision
       scrollOffset.current = 0
       lastField.current = null
     }
-    if (setupOpen && setupTarget) {
+    if (setupOpen && !configOpen && setupTarget) {
       setupTarget.scrollTo({ top: scrollOffset.current, behavior: 'instant' })
       const field = lastField.current?.isConnected ? lastField.current : setupTarget.querySelector<HTMLInputElement>('input')
       field?.focus({ preventScroll: true })
     }
-  }, [setupOpen, setupTarget, draft.revision])
+  }, [setupOpen, configOpen, setupTarget, draft.revision])
   return <>
-    <WalletPage wallet={wallet} treasury={treasury} onNavigate={changePage} setupOpen={setupOpen} />
-    {setupRoute && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {
+    <WalletPage treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} />
+    {configOpen && configuredTreasury && setupTarget && createPortal(<div className="treasury-setup-page" onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); draft.requestExit('/wallet') }
+    }}><TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
+      address={'previewAddress' in configuredTreasury ? configuredTreasury.previewAddress : configuredTreasury.address}
+      preview={treasury.storageMode === 'browser'} onClose={() => draft.requestExit('/wallet')} /></div>, setupTarget)}
+    {setupRoute && !configOpen && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {
       if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) lastField.current = event.target
     }} onKeyDown={event => {
       if (event.key === 'Escape') {

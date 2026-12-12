@@ -5,14 +5,16 @@ import type {} from './fixtures/treasury'
 async function open(page: Page) {
   await page.route('https://fonts.googleapis.com/**', route => route.abort())
   // Browser setup must not depend on a working treasury RPC/indexer.
-  await page.goto('/e2e/fixtures/treasury.html?storage=browser&load=timeout', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
+  await page.goto('/e2e/fixtures/treasury.html?storage=browser&load=timeout&page=%2Fwallet%2Fsetup', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('form', { name: 'New treasury', exact: true })).toBeVisible()
 }
 
 async function review(page: Page, name: string) {
-  const commence = page.getByRole('button', { name: 'commence', exact: true })
-  if (await commence.isVisible()) await commence.click()
-  else await page.getByRole('button', { name: 'New treasury', exact: true }).click()
+  if (!await page.getByRole('form', { name: 'New treasury', exact: true }).isVisible()) {
+    const url = new URL(page.url())
+    url.searchParams.set('page', '/wallet/setup')
+    await page.goto(url.toString(), { waitUntil: 'domcontentloaded' })
+  }
   await page.getByLabel('Treasury name', { exact: true }).fill(name)
   await page.getByLabel('Initial deposit minimum (CKB)', { exact: true }).fill('1000')
   await page.getByLabel('Starting payment (CKB)', { exact: true }).fill('10')
@@ -41,22 +43,37 @@ for (const width of [1440, 390]) {
     await expect(page.getByLabel('Wait', { exact: true })).toHaveValue('2')
     await page.getByRole('button', { name: 'Review setup', exact: true }).click()
     await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-    const card = page.getByRole('article', { name: 'Treasury My browser treasury' })
+    const card = page.getByRole('listitem', { name: 'Treasury My browser treasury' })
     await expect(card).toBeVisible()
     await expect(page.locator('.app-toast')).toHaveText('treasury saved in this browser.')
-    await expect(card).toContainText('saved in this browser')
-    await expect(card).toContainText('dynamic · steep, then steady')
-    await expect(card).toContainText('2 hours')
-    await expect(card).toContainText('0.000002%')
-    await expect(card).toContainText('Every 17 seconds')
-    await expect(card.locator('input, select, button, a, .wallet-address')).toHaveCount(0)
+    await expect(card.locator('input, select, a')).toHaveCount(0)
+    await expect(card.getByRole('button', { name: 'view the saved settings for this treasury.', exact: true })).toHaveCount(1)
+    const preview = (await card.locator('.wallet-treasury-address').textContent())!
+    expect(preview).toMatch(/^ckt1/)
+    await expect(card.locator('.wallet-treasury-address')).toHaveAttribute('title', `preview only · ${preview}`)
     await expect(card).not.toContainText('setup confirmed')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await expect(card).toBeVisible()
-    await expect(page.getByRole('button', { name: 'commence', exact: true })).toHaveCount(0)
+    await expect(card.locator('.wallet-treasury-address')).toHaveText(preview)
+    // Simulate a treasury saved before preview addresses were introduced.
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find(key => key.startsWith('tap.treasury.browser.v1:'))!
+      const record = JSON.parse(localStorage.getItem(key)!)
+      delete record.previewAddress
+      localStorage.setItem(key, JSON.stringify(record))
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(card.locator('.wallet-treasury-address')).toHaveText(preview)
+    expect(await page.evaluate(() => {
+      const key = Object.keys(localStorage).find(key => key.startsWith('tap.treasury.browser.v1:'))!
+      return JSON.parse(localStorage.getItem(key)!).previewAddress
+    })).toBe(preview)
+    await expect(page.locator('.wallet-body .treasury-account, .wallet-body .treasury-stage-note')).toHaveCount(0)
     await review(page, 'Another browser treasury')
     await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-    await expect(page.locator('.treasury-browser-account')).toHaveCount(2)
+    await expect(page.locator('.wallet-address-list > li')).toHaveCount(2)
+    const addresses = await page.locator('.wallet-treasury-address').allTextContents()
+    expect(new Set(addresses).size).toBe(2)
     await page.mouse.click(2, 300)
     await expect.poll(async () => (await page.locator('.app-header').boundingBox())!.height).toBeLessThan(100)
     await expect(page.locator('main')).not.toHaveAttribute('inert', '')
@@ -84,16 +101,16 @@ test('a failed browser write keeps the review and can be retried without duplica
   await expect(page.locator('.app-toast[role="alert"]')).toContainText('storage full')
   await expect(page.getByRole('button', { name: 'Save treasury', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-  await expect(page.getByRole('article', { name: 'Treasury Retry my save' })).toBeVisible()
-  await expect(page.locator('.treasury-browser-account')).toHaveCount(1)
+  await expect(page.getByRole('listitem', { name: 'Treasury Retry my save' })).toBeVisible()
+  await expect(page.locator('.wallet-address-list > li')).toHaveCount(1)
 })
 
 test('other tabs update their browser treasury lists after a save', async ({ page, context }) => {
   await open(page)
   const other = await context.newPage()
-  await open(other)
+  await other.goto('/e2e/fixtures/treasury.html?storage=browser', { waitUntil: 'domcontentloaded' })
   await review(page, 'Shared between tabs')
   await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-  await expect(other.getByRole('article', { name: 'Treasury Shared between tabs' })).toBeVisible()
+  await expect(other.getByRole('listitem', { name: 'Treasury Shared between tabs' })).toBeVisible()
   await expect(other.getByRole('button', { name: 'commence', exact: true })).toHaveCount(0)
 })

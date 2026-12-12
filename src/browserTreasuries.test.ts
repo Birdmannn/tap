@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { browserTreasuryPrefix, readBrowserTreasuries, saveBrowserTreasury } from './browserTreasuries'
 import type { FundingPlan } from './treasury'
+import { addressToScript } from '@nervosnetwork/ckb-sdk-utils'
 
 function memory() {
   const data = new Map<string, string>()
@@ -18,8 +19,36 @@ test('browser records retain the full plan with unique stable IDs and wallet/net
   assert.deepEqual(first.plan, plan)
   assert.deepEqual(readBrowserTreasuries('owner-b', 'ckt', storage), [])
   assert.deepEqual(readBrowserTreasuries('owner-a', 'ckb', storage), [])
-  assert.deepEqual(Object.keys(first).sort(), ['createdAt', 'id', 'network', 'owner', 'plan', 'version'])
+  assert.deepEqual(Object.keys(first).sort(), ['createdAt', 'id', 'network', 'owner', 'plan', 'previewAddress', 'version'])
+  assert.notEqual(first.previewAddress, second.previewAddress)
+  assert(first.previewAddress.startsWith('ckt1'))
+  assert.equal(addressToScript(first.previewAddress).args.length, 66)
   assert(!('address' in first) && !('balance' in first))
+})
+
+test('existing saved treasuries gain stable persisted preview addresses without losing their details', () => {
+  const storage = memory()
+  const record = saveBrowserTreasury('owner-a', 'ckt', plan, storage)
+  const { previewAddress, ...old } = record
+  const key = `${browserTreasuryPrefix('owner-a', 'ckt')}${record.id}`
+  storage.setItem(key, JSON.stringify(old))
+  assert.deepEqual(readBrowserTreasuries('owner-a', 'ckt', storage), [record])
+  assert.equal(JSON.parse(storage.getItem(key)!).previewAddress, previewAddress)
+  assert.deepEqual(readBrowserTreasuries('owner-a', 'ckt', storage)[0].plan, plan)
+  const mainnet = saveBrowserTreasury('owner-a', 'ckb', plan, storage)
+  assert(mainnet.previewAddress.startsWith('ckb1'))
+  assert.doesNotThrow(() => addressToScript(mainnet.previewAddress))
+})
+
+test('blocked preview backfill keeps existing plans visible and preserves their address across retries', () => {
+  const storage = memory()
+  const record = saveBrowserTreasury('owner-a', 'ckt', plan, storage)
+  const { previewAddress: _, ...old } = record
+  const key = `${browserTreasuryPrefix('owner-a', 'ckt')}${record.id}`
+  storage.setItem(key, JSON.stringify(old))
+  const blocked = { ...storage, setItem: () => { throw new Error('Storage full') } }
+  assert.deepEqual(readBrowserTreasuries('owner-a', 'ckt', blocked), [record])
+  assert.deepEqual(JSON.parse(storage.getItem(key)!), old)
 })
 
 test('viewing stored plans does not reinterpret an elapsed start or lifetime as corruption', () => {

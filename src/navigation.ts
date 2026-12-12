@@ -61,34 +61,43 @@ export function usePageScroll(pathname: string, ready: boolean) {
     currentPath.current = pathname
     if (!ready) return
     const position = positions.current[pathname] ?? { x: 0, y: 0 }
-    const restore = () => window.scrollTo({ left: position.x, top: position.y, behavior: 'instant' })
-    restore()
-    // Font loading can move the browser's scroll anchor a few pixels on reload.
-    // Reapply the offset once layout settles, unless the user has taken over.
-    if (document.fonts.status !== 'loading') {
-      restoring.current = false
-      return
-    }
     let cancelled = false
-    const inputEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
-    function removeInputListeners() {
+    const inputEvents = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const
+    // ResizeObserver runs after layout and before paint, so a newly loaded
+    // wallet list can resume its offset without first painting at the top.
+    const observer = new ResizeObserver(restore)
+    function stop() {
+      observer.disconnect()
       for (const event of inputEvents) window.removeEventListener(event, cancelRestore)
     }
-    function cancelRestore() {
+    function restore() {
+      if (cancelled) return
+      window.scrollTo({ left: position.x, top: position.y, behavior: 'instant' })
+      const reached = Math.abs(window.scrollX - position.x) < 1 && Math.abs(window.scrollY - position.y) < 1
+      // Keep the saved target while async treasury loading temporarily makes
+      // the page too short. A clamped zero must not overwrite the last offset.
+      if (reached && document.fonts.status !== 'loading') {
+        cancelled = true
+        restoring.current = false
+        stop()
+      }
+    }
+    function cancelRestore(event: Event) {
+      // A route change should preserve a still-pending target, not capture its
+      // temporary clamped position just before beforeNavigation runs.
+      if (event.target instanceof Element && event.target.closest('a[href]') && (event.type === 'pointerdown' || event.type === 'touchstart' || (event instanceof KeyboardEvent && event.key === 'Enter'))) return
       cancelled = true
       restoring.current = false
-      removeInputListeners()
+      stop()
     }
     for (const event of inputEvents) window.addEventListener(event, cancelRestore, { passive: true })
-    void document.fonts.ready.then(() => {
-      if (cancelled) return
-      restore()
-      restoring.current = false
-      removeInputListeners()
-    })
+    observer.observe(document.documentElement)
+    observer.observe(document.body)
+    restore()
+    void document.fonts.ready.then(restore)
     return () => {
       cancelled = true
-      removeInputListeners()
+      stop()
     }
   }, [pathname, ready])
 }

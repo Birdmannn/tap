@@ -17,7 +17,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
   const [hovered, setHovered] = useState(false)
   const hasFeedback = draft.confirmation || (Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback)
-  const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address) && !draft.suspended
+  const setupOpen = (pathname === '/wallet/setup' || (isWalletPath(pathname) && draft.configId !== null)) && Boolean(wallet.address) && !draft.suspended
   const expanded = setupOpen || activeItem !== null || hasFeedback
   const lastHeaderRect = useRef<DOMRect | null>(null)
   const lastFooterRect = useRef<DOMRect | null>(null)
@@ -356,7 +356,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
           {hasFeedback && <WalletFeedback wallet={wallet} paused={hovered} />}
         </div>
       </div>
-      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label="Treasury setup" aria-hidden={!setupOpen} inert={!setupOpen} />
+      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
     </header>
   </div>
 }

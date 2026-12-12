@@ -112,11 +112,17 @@ export function Harness() {
   const [pathname, setPathname] = useState(() => new URLSearchParams(location.search).get('page') || '/wallet')
   const onNavigate = (path: AppPath) => {
     const url = new URL(location.href)
+    if ((url.searchParams.get('page') || '/wallet') === path) return
     url.searchParams.set('page', path)
     history.pushState(null, '', url)
     window.dispatchEvent(new PopStateEvent('popstate'))
     setPathname(path)
   }
+  useEffect(() => {
+    const syncPath = () => setPathname(new URLSearchParams(location.search).get('page') || '/wallet')
+    window.addEventListener('popstate', syncPath)
+    return () => window.removeEventListener('popstate', syncPath)
+  }, [])
   const [address, setAddress] = useState<string | null>(ownerAddress)
   usePageScroll(pathname, Boolean(address))
   const [notice, setNotice] = useState('')
@@ -138,6 +144,7 @@ export function Harness() {
 
 export function FixturePage({ wallet, pathname, setupTarget, setupRef, onNavigate }: { wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; setupRef: (element: HTMLDivElement | null) => void; onNavigate: (path: AppPath) => void }) {
   const draft = useTreasuryDraft()
-  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && wallet.address && !draft.suspended ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setupRef} onNavigate={onNavigate} /><main>{wallet.address ? (isWalletPath(pathname) ? <TreasuryWorkspace storageMode={new URLSearchParams(location.search).get('storage') === 'browser' ? 'browser' : 'chain'} wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
+  const configOpen = isWalletPath(pathname) && Boolean(wallet.address) && draft.configId !== null
+  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${(pathname === '/wallet/setup' || configOpen) && wallet.address && !draft.suspended ? ' shell-setup' : ''}${configOpen ? ' shell-config' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setupRef} onNavigate={onNavigate} /><main>{wallet.address ? (isWalletPath(pathname) ? <TreasuryWorkspace storageMode={new URLSearchParams(location.search).get('storage') === 'browser' ? 'browser' : 'chain'} wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
 }
 createRoot(document.getElementById('root')!).render(<Harness />)
