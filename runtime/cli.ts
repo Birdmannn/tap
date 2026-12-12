@@ -1,0 +1,59 @@
+import { mkdir, readFile, chmod } from 'node:fs/promises'
+import { ccc } from '@ckb-ccc/core'
+import { FiberClient } from './fiber.ts'
+import { PaymentLedger } from './ledger.ts'
+import { SalaryPayments } from './service.ts'
+import { ReleaseWorker, verifyNode } from './worker.ts'
+import { verifyReserveDeployment } from '../src/enforcedTreasury.ts'
+import { verifyReleasedSalary } from './releases.ts'
+import type { ReserveDeployment } from '../src/enforcedTreasury.ts'
+
+async function main() {
+  const command = process.argv[2] ?? 'doctor', deploymentFile = process.env.TAP_RESERVE_DEPLOYMENT_FILE
+  if (!deploymentFile) throw new Error('Set TAP_RESERVE_DEPLOYMENT_FILE to a real testnet deployment manifest.')
+  const deployment = JSON.parse(await readFile(deploymentFile, 'utf8')) as ReserveDeployment
+  const client = new ccc.ClientPublicTestnet({ url: process.env.TAP_CKB_RPC_URL || 'https://testnet.ckb.dev/', fallbacks: [] })
+  const fiber = new FiberClient(process.env.TAP_FIBER_RPC_URL || 'http://127.0.0.1:8227', process.env.TAP_FIBER_RPC_TOKEN)
+  await verifyReserveDeployment(client, deployment)
+  const { funding, info } = await verifyNode(client, fiber)
+  if (command === 'doctor') {
+    console.log(JSON.stringify({ network: 'testnet', contractVerified: true, codeHash: deployment.codeHash, fundingAddress: ccc.Address.fromScript(funding, client).toString(), channels: info.channel_count ?? 'unknown' }, null, 2)); return
+  }
+  await mkdir('.tap-runtime', { recursive: true, mode: 0o700 })
+  const ledger = new PaymentLedger('.tap-runtime/payments.sqlite'); await chmod('.tap-runtime/payments.sqlite', 0o600)
+  try {
+    const service = new SalaryPayments(ledger, fiber, process.env.TAP_ORIGIN || 'http://localhost:5173')
+    if (command === 'register') {
+      let treasury = process.argv[3]
+      if (treasury.startsWith('ckt1')) {
+        const address = await ccc.Address.fromString(treasury, client)
+        if (address.script.codeHash !== deployment.codeHash || address.script.hashType !== 'data1') throw new Error('Register an enforced Tap treasury address.')
+        treasury = address.script.args
+      }
+      if (!/^0x[0-9a-f]{64}$/i.test(treasury)) throw new Error('Register a real treasury type-script hash.')
+      ledger.db.prepare('INSERT OR IGNORE INTO registered VALUES(?)').run(treasury); return
+    }
+    if (command === 'import-release') { ledger.credit(await verifyReleasedSalary(client, deployment, process.argv[3] as ccc.Hex, funding)); return }
+    if (command === 'quote') {
+      const [, , , owner, treasury, invoice, maxFee] = process.argv
+      console.log(JSON.stringify(await service.quote(owner, treasury, invoice, BigInt(maxFee)), null, 2)); return
+    }
+    if (command === 'pay') {
+      const nonce = process.argv[3], signature = JSON.parse(await readFile(process.argv[4], 'utf8')) as ccc.Signature
+      console.log(JSON.stringify(await service.pay(nonce, signature), null, 2)); return
+    }
+    const key = process.env.TAP_OPERATOR_FEE_PRIVATE_KEY || await readFile(process.env.TAP_OPERATOR_FEE_KEY_FILE || '.tap-runtime/fee.key', 'utf8').then(value => value.trim(), () => '')
+    if (!key) throw new Error('A funded, separate operator fee wallet is required for reserve maintenance.')
+    const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger)
+    if (command === 'rebroadcast') { console.log(await worker.rebroadcast(process.argv[3] as ccc.Hex)); return }
+    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, once, watch, quote, pay, or rebroadcast.')
+    do {
+      try { await worker.once() } catch (error) {
+        if (command !== 'watch') throw error
+        console.error(error instanceof Error ? error.message : 'Operator cycle failed; retrying without rebuilding pending transactions.')
+      }
+      if (command === 'watch') await new Promise(resolve => setTimeout(resolve, 15_000))
+    } while (command === 'watch')
+  } finally { ledger.close() }
+}
+main().catch(error => { console.error(error instanceof Error ? error.message : 'Tap runtime failed.'); process.exitCode = 1 })

@@ -24,3 +24,8 @@ dist-ssr
 *.sw?
 playwright-report/
 test-results/
+contracts/target/
+contracts/artifacts/
+.fiber/
+.cache/fiber/
+.tap-runtime/

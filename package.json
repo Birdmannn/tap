@@ -8,7 +8,17 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --import tsx --test src/*.test.ts",
+    "test": "node --import tsx --test src/*.test.ts runtime/*.test.ts",
+    "contracts:build": "node scripts/build-reserve.mjs",
+    "contracts:test": "npm run contracts:build && cd contracts && cargo test --locked -p tap-policy -p tap-contract-tests",
+    "contracts:deploy": "node --env-file-if-exists=.env.runtime.local --import tsx scripts/deploy-reserve.ts",
+    "runtime:check": "tsc -p tsconfig.runtime.json",
+    "runtime:doctor": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts doctor",
+    "runtime:once": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts once",
+    "runtime:watch": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts watch",
+    "fiber:prepare": "node scripts/fiber-local.mjs prepare",
+    "fiber:start": "node scripts/fiber-local.mjs start",
+    "fiber:status": "node scripts/fiber-local.mjs status",
     "test:e2e": "playwright test"
   },
   "dependencies": {

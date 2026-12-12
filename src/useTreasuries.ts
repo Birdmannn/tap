@@ -125,7 +125,7 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
           const remaining = readPending(owner, client)
           records.current = remaining
           setPending(remaining)
-          latest.current.notify(settled.some(record => record.action === 'return') ? 'Test CKB returned to your JoyID wallet.' : 'Treasury setup confirmed. Salary limits are not active yet.')
+          latest.current.notify(settled.some(record => record.action === 'return') ? 'Test CKB returned to your JoyID wallet.' : live.some(account => settled.some(record => record.id === account.id) && account.reserve) ? 'Treasury commitment confirmed. Allowance processing requires the operator service.' : 'Treasury setup confirmed. Salary limits are not active yet.')
           for (const record of settled) if (record.action === 'create') creationCallback.current?.(record.id)
         }
       }

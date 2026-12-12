@@ -1,0 +1,12 @@
+[workspace]
+members = ["policy", "reserve", "tests"]
+resolver = "2"
+
+[profile.release]
+overflow-checks = true
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"
+

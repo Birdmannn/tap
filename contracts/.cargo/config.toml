@@ -1,0 +1,6 @@
+[target.riscv64imac-unknown-none-elf]
+# CKB-VM has no atomic instruction extension; ckb-std supplies single-threaded shims.
+rustflags = ["-C", "target-feature=-a,-zaamo,-zalrsc"]
+
+[resolver]
+incompatible-rust-versions = "fallback"

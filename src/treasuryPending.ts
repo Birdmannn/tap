@@ -1,5 +1,8 @@
 import { ccc } from '@ckb-ccc/core'
+import { addressToScript } from '@nervosnetwork/ckb-sdk-utils'
 import { decodePlan, TYPE_ID_CODE_HASH } from './treasury'
+import { assertInitialReserveOutput } from './enforcedTreasury'
+import { enforcedConfig } from './enforcedConfig'
 
 export interface PendingTreasury {
   hash: string
@@ -29,7 +32,14 @@ export function readPending(owner: string, client: ccc.Client): PendingTreasury[
       if (record.owner !== owner || !['create', 'return'].includes(record.action) || typeof record.transaction !== 'string' || record.transaction.length > 300_000) throw new Error('Invalid pending record')
       const tx = ccc.Transaction.from(JSON.parse(record.transaction))
       const state = tx.outputs[0]
-      if (!state || !tx.inputs.length || tx.hash() !== record.hash || state.type?.codeHash !== TYPE_ID_CODE_HASH || state.type.hashType !== 'type' || state.type.args !== record.id || ccc.Address.fromScript(state.lock, client).toString() !== owner || !decodePlan(tx.outputsData[0], state.lock.hash())) throw new Error('Pending transaction mismatch')
+      if (!state || !tx.inputs.length || tx.hash() !== record.hash) throw new Error('Pending transaction mismatch')
+      if (state.type?.codeHash === TYPE_ID_CODE_HASH) {
+        if (state.type.hashType !== 'type' || state.type.args !== record.id || ccc.Address.fromScript(state.lock, client).toString() !== owner || !decodePlan(tx.outputsData[0], state.lock.hash())) throw new Error('Pending transaction mismatch')
+      } else {
+        const config = enforcedConfig()
+        if (!config || record.action !== 'create') throw new Error('Pending enforced treasury has no matching deployment.')
+        assertInitialReserveOutput(state, tx.outputsData[0], ccc.Script.from(addressToScript(owner)), record.id as ccc.Hex, ccc.Script.from(addressToScript(config.beneficiary)), config.deployment)
+      }
       if (record.action === 'create' && ccc.hashTypeId(tx.inputs[0], 0) !== record.id) throw new Error('Pending identity mismatch')
       if (!tx.getWitnessArgs(0)?.lock || tx.getWitnessArgs(0)?.lock === '0x') throw new Error('Pending signature missing')
     }

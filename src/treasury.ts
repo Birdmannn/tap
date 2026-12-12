@@ -1,4 +1,7 @@
 import { ccc } from '@ckb-ccc/core'
+import { buildEnforcedCreation, loadEnforcedReserves } from './enforcedTreasury'
+import type { ReserveState } from './enforcedTreasury'
+import { enforcedConfig } from './enforcedConfig'
 
 export const TYPE_ID_CODE_HASH = '0x00000000000000000000000000000000000000000000000000545950455f4944'
 const MAX_AMOUNT = (1n << 64n) - 1n
@@ -70,6 +73,7 @@ export interface TreasuryAccount {
   state: ccc.Cell
   plan: TreasuryPlan
   balance: bigint
+  reserve?: ReserveState
 }
 
 export interface TreasuryReview {
@@ -84,6 +88,7 @@ export interface TreasuryReview {
   fee: bigint
   returning: bigint
   witnessIndexes: number[]
+  enforced?: { beneficiary: string }
 }
 
 export function parseAmount(value: string): bigint {
@@ -212,6 +217,13 @@ async function finishReview(signer: ccc.Signer, tx: ccc.Transaction, details: Om
 export async function prepareTreasury(signer: ccc.Signer, plan: TreasuryPlan): Promise<TreasuryReview> {
   validateCreationPlan(plan)
   const owner = await assertTestnetOwner(signer)
+  const enforcement = enforcedConfig()
+  if (enforcement) {
+    if (!isFundingPlan(plan)) throw new Error('Use a funding-and-wait policy for an enforced treasury.')
+    const beneficiary = await ccc.Address.fromString(enforcement.beneficiary, signer.client)
+    const prepared = await buildEnforcedCreation(signer, plan, beneficiary.script, enforcement.deployment)
+    return { ...await finishReview(signer, prepared.transaction, { action: 'create', owner: owner.toString(), id: prepared.id, plan: validatePlan(plan), storage: prepared.state.floor, returning: 0n }), enforced: { beneficiary: beneficiary.toString() } }
+  }
   await verifyProxyDeployment(signer.client)
   const data = encodePlan(plan, owner.script.hash())
   const type = await ccc.Script.fromKnownScript(signer.client, ccc.KnownScript.TypeId, `0x${'00'.repeat(32)}`)
@@ -250,6 +262,10 @@ export async function loadTreasuries(signer: ccc.Signer): Promise<TreasuryAccoun
   const owner = await assertTestnetOwner(signer)
   await verifyProxyDeployment(signer.client)
   const accounts: TreasuryAccount[] = []
+  const enforcement = enforcedConfig()
+  if (enforcement) for (const record of await loadEnforcedReserves(signer.client, owner.script.hash(), enforcement.deployment)) {
+    accounts.push({ id: record.id, address: record.address, lock: record.cell.cellOutput.lock, state: record.cell, plan: record.state.plan, balance: record.state.flow.balance + record.state.flow.credit, reserve: record.state })
+  }
   let count = 0
   for await (const cell of signer.client.findCellsOnChain({ script: owner.script, scriptType: 'lock', scriptSearchMode: 'exact', withData: true })) {
     if (++count > 1000) throw new Error('Your wallet has too many cells to load treasuries at once.')
@@ -268,6 +284,7 @@ export async function loadTreasuries(signer: ccc.Signer): Promise<TreasuryAccoun
 }
 
 export async function prepareReturn(signer: ccc.Signer, account: TreasuryAccount): Promise<TreasuryReview> {
+  if (account.reserve) throw new Error('Enforced reserves cannot be returned outside their salary commitment.')
   const owner = await assertTestnetOwner(signer)
   await verifyProxyDeployment(signer.client)
   const state = await signer.client.getCellLiveNoCache(account.state.outPoint, true)

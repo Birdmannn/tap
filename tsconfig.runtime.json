@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": { "types": ["node", "vite/client"], "erasableSyntaxOnly": false, "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.runtime.tsbuildinfo" },
+  "include": ["runtime/**/*.ts", "scripts/**/*.ts"],
+  "exclude": ["runtime/**/*.test.ts"]
+}

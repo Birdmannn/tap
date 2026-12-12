@@ -9,6 +9,7 @@ import type { TreasuryManager } from './treasuryManager'
 import type { AppPath } from './navigation'
 import { useTreasuryDraft } from './treasuryDraft'
 import { useTreasuryPageTransition } from './useTreasuryPageTransition'
+import { enforcedConfig } from './enforcedConfig'
 
 function cadence(seconds: number) {
   const named = Object.entries(intervals).find(([, value]) => value === seconds)
@@ -50,7 +51,8 @@ function Review({ review, busy, onApprove, onBack }: { review: TreasuryReview; b
       <div><dt>Network fee</dt><dd>{formatAmount(review.fee)} CKB</dd></div>
     </dl>
     <p>{review.action === 'create' ? 'This transaction records your plan on CKB testnet. After confirmation, you can share its address to receive your contract payment.' : 'Your treasury identity and plan stay in place. The test CKB in this treasury returns to your JoyID wallet.'}</p>
-    <p className="treasury-review-note">Salary limits and automatic payments are not active. This setup remains under your control.</p>
+    <p className="treasury-review-note">{review.enforced ? 'This is an irreversible testnet salary commitment. The reserve cannot be withdrawn or destroyed. Only earned allowances may be released to the Tap-operated Fiber spending wallet below; Tap holds those released funds for payments.' : 'Salary limits and automatic payments are not active. This setup remains under your control.'}</p>
+    {review.enforced && <p className="wallet-address">{review.enforced.beneficiary}</p>}
     <div className="treasury-actions">
       <button className="primary" disabled={busy} onClick={onApprove}>{busy ? 'Waiting for JoyID…' : 'Approve in JoyID'}</button>
       <button className="secondary" disabled={busy} onClick={onBack}>Back</button>
@@ -76,6 +78,8 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
 }) {
   const draft = useTreasuryDraft()
   const browser = treasury.storageMode === 'browser'
+  let enforced = false, enforcementError = ''
+  if (!browser) try { enforced = Boolean(enforcedConfig()) } catch (error) { enforcementError = error instanceof Error ? error.message : 'The enforced deployment is not configured.' }
   const hasPending = treasury.storageMode === 'chain' && treasury.pending.length > 0
   const creationPending = treasury.storageMode === 'chain' && treasury.pending.some(record => record.action === 'create')
   const available = browser || network === 'testnet'
@@ -99,13 +103,14 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
       </div>}
     </div>
     {!(browser && reviewing) && <div className="treasury-stage-note">
-      <strong>{browser ? 'Saved in this browser' : network === 'testnet' ? 'Testnet setup · owner controlled' : 'Treasury setup is available on testnet.'}</strong>
-      <p>{browser ? 'Treasury details stay on this browser and device. These saved plans do not hold funds or send payments. Clearing browser data removes them.' : network === 'testnet' ? 'Created treasuries are view-only in Tap. Your destruction plan is saved with the treasury. On-chain restrictions, salary limits, and Fiber payments are still being built. Only testnet CKB is supported.' : 'Salary enforcement is still being built. Mainnet treasury creation is not available yet.'}</p>
+      <strong>{browser ? 'Saved in this browser' : enforced ? 'Testnet salary commitment' : network === 'testnet' ? 'Testnet setup · owner controlled' : 'Treasury setup is available on testnet.'}</strong>
+      <p>{browser ? 'Treasury details stay on this browser and device. These saved plans do not hold funds or send payments. Clearing browser data removes them.' : enforced ? 'Future salary stays under the CKB contract. Only earned allowances may move to the Tap-operated Fiber wallet. This first version supports plain testnet CKB and never-destroy plans only. Allowances require the funded operator service.' : network === 'testnet' ? 'Created treasuries are view-only in Tap. Your destruction plan is saved with the treasury. On-chain restrictions, salary limits, and Fiber payments are still being built. Only testnet CKB is supported.' : 'Salary enforcement is still being built. Mainnet treasury creation is not available yet.'}</p>
     </div>}
     {treasury.storageError && <p className="treasury-empty">{browser ? 'Browser-saved treasuries could not be read. Allow browser storage and retry.' : 'Saved transaction history needs attention. Keep this browser data and check your CKB activity before trying another setup.'}</p>}
+    {enforcementError && <p className="treasury-empty" role="alert">{enforcementError}</p>}
     {mode === 'setup' && (editing || treasury.review) && available && <TreasurySetupForm
       storageMode={treasury.storageMode}
-      busy={treasury.busy} blocked={treasury.storageError}
+      busy={treasury.busy} blocked={treasury.storageError || Boolean(enforcementError)}
       review={treasury.review ? treasury.storageMode === 'browser'
         ? <BrowserReview plan={treasury.review} busy={treasury.busy} onSave={treasury.approve} onBack={backToForm} />
         : <Review review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={backToForm} /> : null}

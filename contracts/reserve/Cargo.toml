@@ -1,0 +1,10 @@
+[package]
+name = "tap-reserve"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+
+[dependencies]
+ckb-std = { version = "=1.1.0", features = ["type-id", "build-with-clang"] }
+tap-policy = { path = "../policy" }
+

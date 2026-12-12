@@ -1,5 +1,7 @@
 # Treasury setup and the salary commitment
 
+**Current enforcement path:** an opt-in, never-destroy, plain-CKB testnet reserve contract and Tap-operated Fiber service are now implemented in `contracts/`, `src/enforcedTreasury.ts` and `runtime/`. See [ENFORCEMENT.md](ENFORCEMENT.md) for the actual boundary, supported policies, tests, commissioning and remaining live verification. Browser plans and legacy owner-controlled treasuries below retain their original semantics; no existing address is silently upgraded. Mainnet remains disabled.
+
 ## Required follow-up: salary enforcement
 
 The user explicitly deferred enforcement while authorizing the rest of treasury setup. This is a required product commitment, not an optional enhancement. Current setup is owner-controlled and testnet-only. Do not describe the reserve as permanently locked, display earned/spendable salary, enable mainnet treasury funding, or start Fiber payouts under this setup.
@@ -46,7 +48,7 @@ All success/error toasts use the existing lowercase header panel. Wallet/network
 - [CKB transaction structure](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0022-transaction-structure/0022-transaction-structure.md)
 - [CCC transaction composition](https://docs.ckbccc.com/en/docs/guides/compose-transactions)
 
-During implementation, direct read-only POST requests to `https://testnet.ckb.dev/` and `https://testnet.ckbapp.dev/` returned HTTP 403 in the agent environment. No real wallet signature, transaction broadcast, passkey approval, or Fiber payment was performed by the agent. Runtime code must verify the deployment and fail if it cannot do so; local protocol/RPC fixtures are not evidence of a real network transaction.
+During the earlier legacy implementation, direct read-only POST requests to `https://testnet.ckb.dev/` and `https://testnet.ckbapp.dev/` returned HTTP 403 in the agent environment. No real wallet signature, transaction broadcast, passkey approval, or Fiber payment was performed by the agent. Later read-only CKB and local Fiber RPC checks succeeded; see ENFORCEMENT.md for the newer implementation and remaining live checks. Runtime code must verify the deployment and fail if it cannot do so; local protocol/RPC fixtures are not evidence of a real network transaction.
 
 Verification completed: production build and lint passed; 14 unit tests and 30 browser tests passed. Coverage includes integer amounts, unique IDs/addresses, state-preserving returns, incorrect deployment, changed signing responses, cancellation, wallet changes during approval, storage failure, unknown submission recovery, multiple treasuries, mobile layout, and existing wallet/header/scroll flows. These are local tests with explicit fixtures; no live CKB-VM or Fiber acceptance is implied.
 
