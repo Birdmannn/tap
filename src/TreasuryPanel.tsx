@@ -72,7 +72,7 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate }: {
 
   return <section className="treasury-panel" aria-labelledby="treasuries-title">
     <div className="treasury-section-heading">
-      <div><span className="treasury-kicker">your next rhythm</span><h2 id="treasuries-title">{mode === 'setup' ? 'New treasury' : 'Treasuries'}</h2></div>
+      <div>{mode === 'wallet' && <span className="treasury-kicker">your next rhythm</span>}<h2 id="treasuries-title">{mode === 'setup' ? 'New treasury' : 'Treasuries'}</h2></div>
       {network === 'testnet' && <div className="treasury-actions">
         <button className="secondary treasury-icon-button" aria-label="Refresh treasuries" title="refresh treasuries" disabled={treasury.loading || treasury.busy} onClick={() => void treasury.refreshAll()}><RefreshCw size={17} aria-hidden="true" /></button>
         {mode === 'wallet' && treasury.accounts.length > 0 && <button className="primary" disabled={treasury.busy || treasury.storageError || treasury.pending.some(record => record.action === 'create')} onClick={() => onNavigate('/wallet/setup')}><Plus size={17} aria-hidden="true" />New treasury</button>}

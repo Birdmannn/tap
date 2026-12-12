@@ -3,10 +3,17 @@ import Header from './Header'
 import { network, useJoyId } from './wallet'
 import HomeGuide from './HomeGuide'
 import TreasuryWorkspace from './TreasuryWorkspace'
+import TreasuryDraftProvider from './TreasuryDraftProvider'
+import { useTreasuryDraft } from './treasuryDraft'
 import { isWalletPath, navigate, usePageScroll, usePathname } from './navigation'
 import './App.css'
 
 function App() {
+  return <TreasuryDraftProvider><TapApp /></TreasuryDraftProvider>
+}
+
+function TapApp() {
+  const draft = useTreasuryDraft()
   const connection = useJoyId()
   const pathname = usePathname()
   const [setupTarget, setSetupTarget] = useState<HTMLDivElement | null>(null)
@@ -25,7 +32,7 @@ function App() {
       return connected
     },
   }
-  return <div className={`shell${walletPath ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}>
+  return <div className={`shell${walletPath ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address && !draft.suspended ? ' shell-setup' : ''}`}>
     <Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} />
     <main>
       {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} setupTarget={setupTarget} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>

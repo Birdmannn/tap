@@ -22,6 +22,9 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   useLayoutEffect(() => { latest.current = wallet; creationCallback.current = onCreated })
   const mounted = useRef(false)
   const lock = useRef(false)
+  const setupGeneration = useRef(0)
+  const approvalAbort = useRef<AbortController | null>(null)
+  const setupPhase = useRef<'preparing' | 'signing' | 'submitting' | null>(null)
   const checking = useRef(false)
   const loadingRef = useRef(false)
   const initialLoad = useRef(true)
@@ -141,22 +144,24 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   async function prepare(plan: TreasuryPlan) {
     if (!signer || !owner || lock.current || storageError || recovering) return
     lock.current = true
+    const generation = ++setupGeneration.current
+    setupPhase.current = 'preparing'
     setBusy(true)
     setReview(null)
     try {
       const result = await prepareTreasury(signer, plan)
-      if (current()) setReview(result)
+      if (current() && generation === setupGeneration.current) setReview(result)
     } catch (cause) {
-      if (current()) latest.current.notify(errorMessage(cause), 'error')
+      if (current() && generation === setupGeneration.current) latest.current.notify(errorMessage(cause), 'error')
     } finally {
-      lock.current = false
-      if (current()) setBusy(false)
+      if (generation === setupGeneration.current) { setupPhase.current = null; lock.current = false; if (current()) setBusy(false) }
     }
   }
 
-  async function broadcast(record: PendingTreasury) {
+  async function broadcast(record: PendingTreasury, generation?: number) {
     if (!owner || !signer || !current() || !await signer.isConnected() || (await signer.getRecommendedAddress()).toLowerCase() !== owner.toLowerCase()) throw new Error('The connected wallet changed. Nothing new was sent.')
     if (!current()) throw new Error('The connected wallet changed. Nothing new was sent.')
+    if (generation !== undefined && generation !== setupGeneration.current) return
     // Persist the exact signed bytes before the first network request. A retry
     // always uses this hash, never a freshly built treasury creation transaction.
     const existing = readPending(owner, client)
@@ -166,6 +171,7 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
     const merged = readPending(owner, client)
     records.current = merged
     if (current()) { setPending(merged); setReview(null) }
+    if (generation !== undefined) setupPhase.current = 'submitting'
     let sent: string
     // Custom TYPE_ID outputs need the RPC's general output policy. Consensus
     // script verification still runs normally; cap the fee rate explicitly.
@@ -184,22 +190,25 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
     try { validateCreationPlan(review.plan) }
     catch (cause) { latest.current.notify(errorMessage(cause), 'error'); return }
     lock.current = true
+    const generation = ++setupGeneration.current
+    setupPhase.current = 'signing'
+    const abort = new AbortController()
+    approvalAbort.current = abort
     setBusy(true)
     const approvedReview = review
     // Open JoyID during the click, before any awaits, for Safari popup support.
-    const signature = requestTreasurySignature(approvedReview, joyIdURL)
+    const signature = requestTreasurySignature(approvedReview, joyIdURL, abort.signal)
     void (async () => {
       try {
         const transaction = await signature
-        if (!current()) return
+        if (!current() || generation !== setupGeneration.current) return
         validateCreationPlan(approvedReview.plan)
         const record: PendingTreasury = { hash: transaction.hash(), owner, id: approvedReview.id, action: approvedReview.action, transaction: transaction.stringify() }
-        await broadcast(record)
+        await broadcast(record, generation)
       } catch (cause) {
-        if (current()) latest.current.notify(errorMessage(cause), 'error')
+        if (current() && generation === setupGeneration.current) latest.current.notify(errorMessage(cause), 'error')
       } finally {
-        lock.current = false
-        if (current()) setBusy(false)
+        if (generation === setupGeneration.current) { setupPhase.current = null; approvalAbort.current = null; lock.current = false; if (current()) setBusy(false) }
       }
     })()
   }
@@ -228,5 +237,17 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   return { accounts, pending, statuses, review, busy, loading, loadError, storageError, recovering, prepare, approve, retry, refresh, checkPending,
     refreshAll: async () => { await checkPending(); await refresh() },
     cancelReview: () => { if (!lock.current) setReview(null) },
+    cancelSetup: () => {
+      // Submitted transactions and recovery retries are durable operations,
+      // not unsaved form edits. Keep their guards and pending records intact.
+      if (setupPhase.current === 'submitting' || (lock.current && setupPhase.current === null)) return
+      setupGeneration.current++
+      approvalAbort.current?.abort()
+      approvalAbort.current = null
+      setupPhase.current = null
+      lock.current = false
+      setBusy(false)
+      setReview(null)
+    },
   }
 }

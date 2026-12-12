@@ -6,6 +6,8 @@ import { JoyId } from '@ckb-ccc/joy-id'
 import Header from '../../src/Header'
 import TreasuryWorkspace from '../../src/TreasuryWorkspace'
 import HomeGuide from '../../src/HomeGuide'
+import TreasuryDraftProvider from '../../src/TreasuryDraftProvider'
+import { useTreasuryDraft } from '../../src/treasuryDraft'
 import { isWalletPath, usePageScroll } from '../../src/navigation'
 import type { AppPath } from '../../src/navigation'
 import type { Wallet } from '../../src/wallet'
@@ -131,6 +133,11 @@ export function Harness() {
     dismissFeedback,
     notify: (message, kind = 'notice') => { setNotice(kind !== 'error' ? message : ''); setNoticeTone(kind === 'info' ? 'info' : 'success'); setError(kind === 'error' ? message : ''); setFeedbackId(id => id + 1) },
   }
-  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && address ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} onNavigate={onNavigate} /><main>{address ? (isWalletPath(pathname) ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
+  return <TreasuryDraftProvider onNavigate={onNavigate}><FixturePage wallet={wallet} pathname={pathname} setupTarget={setupTarget} setupRef={setSetupTarget} onNavigate={onNavigate} /></TreasuryDraftProvider>
+}
+
+export function FixturePage({ wallet, pathname, setupTarget, setupRef, onNavigate }: { wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; setupRef: (element: HTMLDivElement | null) => void; onNavigate: (path: AppPath) => void }) {
+  const draft = useTreasuryDraft()
+  return <div className={`shell${isWalletPath(pathname) ? ' shell-wallet' : ''}${pathname === '/wallet/setup' && wallet.address && !draft.suspended ? ' shell-setup' : ''}`}><Header wallet={wallet} pathname={pathname} setupRef={setupRef} onNavigate={onNavigate} /><main>{wallet.address ? (isWalletPath(pathname) ? <TreasuryWorkspace wallet={wallet} pathname={pathname} setupTarget={setupTarget} onNavigate={onNavigate} /> : <HomeGuide wallet={wallet} />) : <p>Disconnected</p>}<footer>Tap</footer></main></div>
 }
 createRoot(document.getElementById('root')!).render(<Harness />)

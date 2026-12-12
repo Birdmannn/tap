@@ -65,3 +65,6 @@ Latest flow verification: build and lint passed, with 15 unit tests and 37 brows
 
 
 Presentation update: `/wallet/setup` remains the authenticated route but renders the existing setup form/review inside the shared header, with a scrolling form surface and an animated footer join. The background wallet is inert. The hook is shared across the routes and independent of toast expiry, preserving all creation, pending recovery, lifetime, and confirmed-address behavior. Header navigation/cancel closes the presentation without broadcasting an unsigned review.
+
+
+Draft exit behavior: changed setup forms are suspended, not discarded, on Escape/outside dismissal and header navigation. The restored info panel asks `quitting? you will lose all changes.` Back to editing restores the form; quit discards it. Unsent preparation/signing is invalidated and an open signing popup is closed when suspending. Submitted transactions and signed pending recovery records are retained and do not become discardable drafts.

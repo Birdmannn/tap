@@ -6,18 +6,21 @@ import WalletFeedback from './WalletFeedback'
 import { feedbackMessage } from './feedback'
 import { isWalletPath, navigate } from './navigation'
 import type { AppPath } from './navigation'
+import { useTreasuryDraft } from './treasuryDraft'
 
 export default function Header({ wallet, pathname, setupRef, onNavigate = navigate }: { wallet: Wallet; pathname: string; setupRef?: RefCallback<HTMLDivElement>; onNavigate?: (path: AppPath) => void }) {
+  const draft = useTreasuryDraft()
   const [activeItem, setActiveItem] = useState<'about' | null>(null)
   const [compact, setCompact] = useState(() => window.scrollY > 24)
   const headerRef = useRef<HTMLElement>(null)
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
-  const hasFeedback = Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback
-  const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address)
+  const hasFeedback = draft.confirmation || (Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback)
+  const setupOpen = pathname === '/wallet/setup' && Boolean(wallet.address) && !draft.suspended
   const expanded = setupOpen || activeItem !== null || hasFeedback
   const lastHeaderRect = useRef<DOMRect | null>(null)
   const lastFooterRect = useRef<DOMRect | null>(null)
   const lastIconHeight = useRef('62.4px')
+  const lastHeaderRadius = useRef('31.2px')
   const setupAnimation = useRef<Animation | null>(null)
   const footerAnimation = useRef<Animation | null>(null)
   const motionTarget = useRef<DOMRect | null>(null)
@@ -30,6 +33,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     const record = () => {
       lastHeaderRect.current = header.getBoundingClientRect()
       lastIconHeight.current = getComputedStyle(header).getPropertyValue('--header-height').trim()
+      lastHeaderRadius.current = getComputedStyle(header).borderRadius
       const footer = header.closest('.shell')?.querySelector('footer')
       if (footer) lastFooterRect.current = footer.getBoundingClientRect()
     }
@@ -80,6 +84,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     const previous = lastHeaderRect.current ?? header.getBoundingClientRect()
     const previousFooter = lastFooterRect.current
     const previousIconHeight = lastIconHeight.current
+    const previousRadius = lastHeaderRadius.current
     setupAnimation.current?.cancel()
     footerAnimation.current?.cancel()
     // Measure the destination with CSS transitions disabled. Otherwise a CSS
@@ -97,17 +102,13 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
       return
     }
 
-    const introHeight = header.querySelector('.header-top')!.getBoundingClientRect().height + header.querySelector('.header-content-row')!.getBoundingClientRect().height
-    const startingHeight = setupOpen ? Math.min(previous.height, introHeight) : previous.height
     motionDirection.current = setupOpen ? 'opening' : 'closing'
-    const animation = header.animate(setupOpen ? [
-      { height: `${startingHeight}px`, width: `${previous.width}px`, '--header-height': previousIconHeight, borderRadius: `${startingHeight / 2}px`, offset: 0 },
-      { height: `${introHeight}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: '38px', offset: .28 },
-      { height: `${target.height}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: targetRadius, offset: 1 },
-    ] : [
-      { height: `${previous.height}px`, width: `${previous.width}px`, '--header-height': previousIconHeight, borderRadius: `${parseFloat(previousIconHeight) / 2}px ${parseFloat(previousIconHeight) / 2}px 0 0` },
-      { height: `${target.height}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: targetRadius },
-    ], { duration: setupOpen ? 1050 : 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+    const from = { height: `${previous.height}px`, width: `${previous.width}px`, '--header-height': previousIconHeight, borderRadius: previousRadius }
+    const to = { height: `${target.height}px`, width: `${target.width}px`, '--header-height': targetIconHeight, borderRadius: targetRadius }
+    // Reverse the geometry, while keeping the responsive easing in both
+    // directions. Reversing the easing too leaves opening nearly motionless.
+    const timing: KeyframeAnimationOptions = { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)' }
+    const animation = header.animate([from, to], timing)
     setupAnimation.current = animation
     void animation.finished.then(() => {
       if (setupAnimation.current !== animation) return
@@ -116,14 +117,16 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
       motionDirection.current = null
       lastHeaderRect.current = header.getBoundingClientRect()
       lastIconHeight.current = getComputedStyle(header).getPropertyValue('--header-height').trim()
+      lastHeaderRadius.current = getComputedStyle(header).borderRadius
     }).catch(() => {})
 
-    if (!setupOpen && previousFooter) {
+    if (previousFooter) {
       const destination = footer.getBoundingClientRect()
-      footerAnimation.current = footer.animate([
-        { transform: `translate(${previousFooter.x - destination.x}px, ${previousFooter.y - destination.y}px) scale(${previousFooter.width / destination.width}, ${previousFooter.height / destination.height})`, borderRadius: '0 0 28px 28px', transformOrigin: '0 0' },
-        { transform: 'translate(0, 0) scale(1)', borderRadius: getComputedStyle(footer).borderRadius, transformOrigin: '0 0' },
-      ], { duration: 650, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+      const transform = getComputedStyle(footer).transform
+      const baseTransform = transform === 'none' ? '' : transform
+      const footerFrom = { transform: `translate(${previousFooter.x - destination.x}px, ${previousFooter.y - destination.y}px) ${baseTransform} scale(${previousFooter.width / destination.width}, ${previousFooter.height / destination.height})`, borderRadius: setupOpen ? '0px' : '0 0 28px 28px', transformOrigin: '0 0' }
+      const footerTo = { transform: transform === 'none' ? 'translate(0, 0)' : transform, borderRadius: getComputedStyle(footer).borderRadius, transformOrigin: '0 0' }
+      footerAnimation.current = footer.animate([footerFrom, footerTo], timing)
     }
   }, [setupOpen, compact, expanded])
 
@@ -160,7 +163,9 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     closePanel()
-    onNavigate(path)
+    if (setupOpen) draft.requestExit(path)
+    else if (draft.confirmation) draft.requestExit(path)
+    else onNavigate(path)
   }
 
   useEffect(() => {
@@ -226,13 +231,13 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
         setActiveItem(null)
         if (setupOpen) {
           setHiddenFeedback(wallet.feedbackId)
-          onNavigate('/wallet')
+          draft.requestExit('/wallet')
         }
       }
     }
     document.addEventListener('pointerdown', closeOutside)
     return () => document.removeEventListener('pointerdown', closeOutside)
-  }, [setupOpen, onNavigate, wallet.feedbackId])
+  }, [setupOpen, draft, wallet.feedbackId])
 
   return <div className="header-space">
     <div className={`header-backdrop${expanded ? ' header-backdrop-visible' : ''}`} aria-hidden="true" />
@@ -247,7 +252,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
       }}
       onKeyDown={event => {
         if (event.key === 'Escape') {
-          if (setupOpen) onNavigate('/wallet')
+          if (setupOpen) draft.requestExit('/wallet')
           closePanel()
           event.preventDefault()
         }

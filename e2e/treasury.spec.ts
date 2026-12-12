@@ -196,6 +196,7 @@ test('a passed destruction date cannot reach approval, and cancellation returns 
   await expect(page.getByRole('button', { name: 'Copy treasury address' })).toHaveCount(0)
   expect(await page.evaluate(() => window.tapTreasuryTest.submissions())).toHaveLength(0)
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'quit', exact: true }).click()
   await expect(page).toHaveURL(/page=%2Fwallet(?:&|$)/)
   await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
 })
@@ -204,7 +205,8 @@ test('a passed destruction date cannot reach approval, and cancellation returns 
 test('commence starts a fresh creation after leaving an unsigned review', async ({ page }) => {
   await setup(page)
   await review(page, 'Unsigned draft')
-  await page.getByRole('button', { name: '← wallet', exact: true }).click()
+  await page.getByRole('link', { name: 'Wallet', exact: true }).click()
+  await page.getByRole('button', { name: 'quit', exact: true }).click()
   await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'commence', exact: true }).click()
   await expect(page.getByRole('form', { name: 'New treasury' })).toBeVisible()

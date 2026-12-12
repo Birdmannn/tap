@@ -1,0 +1,92 @@
+import { test, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import type {} from './fixtures/treasury'
+
+async function openSetup(page: Page) {
+  await page.route('https://fonts.googleapis.com/**', route => route.abort())
+  await page.goto('/e2e/fixtures/treasury.html', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('button', { name: 'commence', exact: true }).click()
+  await expect(page.getByRole('form', { name: 'New treasury' })).toBeVisible()
+}
+
+for (const width of [1440, 390]) {
+  for (const exit of ['escape', 'outside']) {
+    test(`${exit} preserves a changed draft until back to editing or quit at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await openSetup(page)
+      await page.getByLabel('Treasury name', { exact: true }).fill('My unfinished plan')
+      await page.getByLabel('Expected payment (CKB)', { exact: true }).fill('1234.5678')
+      await page.getByLabel('Salary per day (CKB)', { exact: true }).fill('2.3456')
+      await page.getByLabel('Delivery frequency').selectOption('custom')
+      await page.getByLabel('Seconds between deliveries').fill('17')
+      await page.locator('#treasury-start').fill('2030-01-01T12:00')
+      await page.getByLabel('Treasury lifespan', { exact: true }).selectOption('date')
+      await page.getByLabel('Earliest destruction date', { exact: true }).fill('2040-01-01T12:00')
+      if (exit === 'escape') await page.keyboard.press('Escape')
+      else await page.mouse.click(2, 300)
+      const header = page.locator('.app-header')
+      const toast = header.locator('.wallet-feedback-confirmation')
+      await expect(header).not.toHaveClass(/app-header-setup/)
+      await expect(toast.locator(':scope > span')).toHaveText('quitting? you will lose all changes.')
+      await expect(toast.getByRole('button', { name: 'back to editing', exact: true })).toBeVisible()
+      await expect(toast.getByRole('button', { name: 'quit', exact: true })).toBeVisible()
+      await expect.poll(async () => (await header.boundingBox())!.height).toBeLessThan(200)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.clock.install()
+      await page.clock.fastForward(10_000)
+      await expect(toast).toBeVisible()
+      await toast.getByRole('button', { name: 'back to editing', exact: true }).click()
+      await expect(header).toHaveClass(/app-header-setup/)
+      await expect(page.getByLabel('Treasury name', { exact: true })).toHaveValue('My unfinished plan')
+      await expect(page.getByLabel('Expected payment (CKB)', { exact: true })).toHaveValue('1234.5678')
+      await expect(page.getByLabel('Salary per day (CKB)', { exact: true })).toHaveValue('2.3456')
+      await expect(page.getByLabel('Delivery frequency')).toHaveValue('custom')
+      await expect(page.getByLabel('Seconds between deliveries')).toHaveValue('17')
+      await expect(page.locator('#treasury-start')).toHaveValue('2030-01-01T12:00')
+      await expect(page.getByLabel('Earliest destruction date', { exact: true })).toHaveValue('2040-01-01T12:00')
+      await page.keyboard.press('Escape')
+      await toast.getByRole('button', { name: 'quit', exact: true }).click()
+      await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
+      await expect(toast).toHaveCount(0)
+      await page.getByRole('button', { name: 'commence', exact: true }).click()
+      await expect(page.getByLabel('Treasury name', { exact: true })).toHaveValue('')
+      await expect(page.getByLabel('Expected payment (CKB)', { exact: true })).toHaveValue('')
+      await expect(page.getByLabel('Delivery frequency')).toHaveValue('day')
+      await expect(page.getByLabel('Treasury lifespan', { exact: true })).toHaveValue('never')
+      expect(await page.evaluate(() => window.tapTreasuryTest.submissions())).toHaveLength(0)
+    })
+  }
+}
+
+test('changing only a select requires a choice, while an untouched form closes normally', async ({ page }) => {
+  await openSetup(page)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'commence', exact: true })).toBeVisible()
+  await expect(page.locator('.wallet-feedback-confirmation')).toHaveCount(0)
+  await page.getByRole('button', { name: 'commence', exact: true }).click()
+  await page.getByLabel('Delivery frequency').selectOption('second')
+  await page.mouse.click(2, 300)
+  await expect(page.locator('.wallet-feedback-confirmation')).toBeVisible()
+  await page.getByRole('button', { name: 'back to editing', exact: true }).click()
+  await expect(page.getByLabel('Delivery frequency')).toHaveValue('second')
+})
+
+test('leaving during JoyID approval closes the popup without sending and allows editing again', async ({ page, context }) => {
+  await context.route('https://testnet.joyid.dev/**', route => route.fulfill({ contentType: 'text/html', body: '<title>JoyID fixture</title>' }))
+  await openSetup(page)
+  await page.getByLabel('Treasury name', { exact: true }).fill('Not ready')
+  await page.getByLabel('Expected payment (CKB)', { exact: true }).fill('1000')
+  await page.getByLabel('Salary per day (CKB)', { exact: true }).fill('10')
+  await page.getByRole('button', { name: 'Review setup', exact: true }).click()
+  const opened = page.waitForEvent('popup')
+  await page.getByRole('button', { name: 'Approve in JoyID', exact: true }).click()
+  const popup = await opened
+  await popup.waitForURL(url => url.origin === 'https://testnet.joyid.dev')
+  await page.mouse.click(2, 300)
+  await expect(page.locator('.wallet-feedback-confirmation')).toBeVisible()
+  await expect.poll(() => popup.isClosed()).toBe(true)
+  await page.getByRole('button', { name: 'back to editing', exact: true }).click()
+  await expect(page.getByLabel('Treasury name', { exact: true })).toHaveValue('Not ready')
+  await expect(page.getByRole('button', { name: 'Review setup', exact: true })).toBeEnabled()
+  expect(await page.evaluate(() => window.tapTreasuryTest.submissions())).toHaveLength(0)
+})
