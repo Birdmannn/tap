@@ -466,21 +466,21 @@ footer { background: #000; padding-inline: 24px; }
 .treasury-tap-mark img { position: absolute; display: block; width: 140%; height: 140%; left: -15.56%; top: -20.48%; object-fit: contain; transform-origin: 46.83% 50.34%; }
 .treasury-tap-mark-active img { animation: heading-logo-spin 3.5s linear infinite; }
 .treasury-tap-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.wallet-treasury-status .treasury-metric-icon:is(:hover, :focus) svg { transform: none; }
+.wallet-treasury-status .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
 button.treasury-metric-icon { cursor: pointer; }
-.treasury-metric-icon:is(:hover, :focus) { outline: 0; background: #00000004; transform: none; z-index: 3; }
-.treasury-metric-icon:is(:hover, :focus) svg { transform: translateY(-2px); }
+.treasury-metric-icon:is(:hover, :focus-visible) { outline: 0; background: #00000004; transform: none; z-index: 3; }
+.treasury-metric-icon:is(:hover, :focus-visible) svg { transform: translateY(-2px); }
 .treasury-remaining-fill { position: absolute; inset: 0; background: #dedede; transform-origin: left center; pointer-events: none; transition: transform 650ms cubic-bezier(.22, 1, .36, 1); }
 .treasury-siphoned-icon > svg { position: relative; }
 .treasury-metric-icon:focus-visible::after, button.treasury-metric-icon:hover::after { content: ''; position: absolute; width: 28px; height: 1px; background: currentColor; bottom: 10px; }
 .treasury-metric-tooltip { position: absolute; z-index: 4; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -4px); width: max-content; max-width: min(300px, 72vw); background: #000; color: #fff; border-radius: 14px; padding: 12px 16px; font-family: 'Redaction', Times, serif; font-size: 16px; font-style: italic; font-weight: 400; text-align: left; line-height: 1.5; letter-spacing: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms, transform 250ms cubic-bezier(.22, 1, .36, 1), visibility 150ms; }
-.treasury-metric-icon:is(:hover, :focus) .treasury-metric-tooltip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.treasury-metric-icon:is(:hover, :focus-visible) .treasury-metric-tooltip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .wallet-treasury-metrics > .treasury-metric-icon:first-child .treasury-metric-tooltip { left: 0; transform: translate(0, -4px); }
-.wallet-treasury-metrics > .treasury-metric-icon:first-child:is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+.wallet-treasury-metrics > .treasury-metric-icon:first-child:is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
 .wallet-treasury-metrics > .treasury-metric-icon:last-child .treasury-metric-tooltip, .wallet-treasury-status .treasury-metric-tooltip { left: auto; right: 0; transform: translate(0, -4px); }
-.wallet-treasury-metrics > .treasury-metric-icon:last-child:is(:hover, :focus) .treasury-metric-tooltip, .wallet-treasury-status .treasury-metric-icon:is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+.wallet-treasury-metrics > .treasury-metric-icon:last-child:is(:hover, :focus-visible) .treasury-metric-tooltip, .wallet-treasury-status .treasury-metric-icon:is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
 .wallet-spendable-info .treasury-metric-tooltip { left: 0; transform: translate(0, -4px); }
-.wallet-spendable-info .treasury-metric-icon:is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+.wallet-spendable-info .treasury-metric-icon:is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
 .treasury-config-panel { animation: config-content-enter 450ms cubic-bezier(.22, 1, .36, 1) both; transform-origin: 50% 120px; }
 @keyframes config-content-enter { from { opacity: 0; transform: scale(.975); } to { opacity: 1; transform: scale(1); } }
 @media (max-width: 1400px) {
@@ -488,9 +488,9 @@ button.treasury-metric-icon { cursor: pointer; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n+1) { border-left: 0; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(n+4) { border-top: 1px solid #dedede; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n+1) .treasury-metric-tooltip { left: 0; right: auto; transform: translate(0, -4px); }
-  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n+1):is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n+1):is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n) .treasury-metric-tooltip { left: auto; right: 0; transform: translate(0, -4px); }
-  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n):is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(3n):is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
 }
 @media (max-width: 760px) {
   .wallet-spendable { margin-top: 18px; margin-bottom: 30px; }
@@ -509,9 +509,9 @@ button.treasury-metric-icon { cursor: pointer; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n+1) { border-left: 0; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(n+3) { border-top: 1px solid #dedede; }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n+1) .treasury-metric-tooltip { left: 0; right: auto; transform: translate(0, -4px); }
-  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n+1):is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n+1):is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
   .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n) .treasury-metric-tooltip { left: auto; right: 0; transform: translate(0, -4px); }
-  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n):is(:hover, :focus) .treasury-metric-tooltip { transform: translate(0, 0); }
+  .wallet-treasury-metrics > .treasury-metric-icon:nth-child(2n):is(:hover, :focus-visible) .treasury-metric-tooltip { transform: translate(0, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .treasury-metric-icon svg, .treasury-metric-tooltip, .treasury-remaining-fill { transition: none; }
