@@ -1,6 +1,6 @@
-import { useId, useMemo } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Activity, ArrowDown, ArrowUp, ClockFading, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Settings2 } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, ClockFading, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
@@ -15,14 +15,29 @@ const Pocket = createLucideIcon('Pocket', [
 ])
 import TreasuryAddress from './TreasuryAddress'
 
-function Metric({ icon: Icon, mark, value, tooltip, onClick, expanded, controls, className = '', children }: {
-  icon?: LucideIcon; mark?: ReactNode; value?: ReactNode; tooltip: string; onClick?: () => void; expanded?: boolean; controls?: string; className?: string; children?: ReactNode
+function Metric({ icon: Icon, mark, value, tooltip, onClick, expanded, controls, clickTooltip = false, hideTooltip = false, className = '', children }: {
+  icon?: LucideIcon; mark?: ReactNode; value?: ReactNode; tooltip: string; onClick?: () => void; expanded?: boolean; controls?: string; clickTooltip?: boolean; hideTooltip?: boolean; className?: string; children?: ReactNode
 }) {
   const id = useId()
-  const contents = <>{children}{mark ?? (Icon && <Icon strokeWidth={2.5} aria-hidden="true" />)}{value !== undefined && <span className="treasury-metric-value" aria-hidden="true">{value}</span>}<span className="treasury-metric-tooltip" role="tooltip" id={id}>{tooltip}</span></>
-  const props = { className: `treasury-metric-icon ${className}`, 'aria-label': tooltip, 'aria-describedby': id }
-  return onClick
-    ? <button {...props} type="button" onClick={onClick} aria-expanded={expanded} aria-controls={controls}>{contents}</button>
+  const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !buttonRef.current?.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [open])
+  const contents = <>{children}<span className="treasury-metric-content">{mark ?? (Icon && <Icon strokeWidth={2.5} aria-hidden="true" />)}{value !== undefined && <span className="treasury-metric-value" aria-hidden="true">{value}</span>}</span>{!hideTooltip && <span className="treasury-metric-tooltip" role="tooltip" id={id}>{tooltip}</span>}</>
+  const props = { className: `treasury-metric-icon${clickTooltip ? ' treasury-metric-click' : ''} ${className}`, 'aria-label': tooltip, 'aria-describedby': hideTooltip ? undefined : id }
+  return onClick || clickTooltip
+    ? <button {...props} ref={buttonRef} type="button" onClick={onClick ?? (() => setOpen(value => !value))} aria-expanded={clickTooltip ? open : expanded} aria-controls={clickTooltip ? id : controls}
+      data-tooltip-open={clickTooltip ? open : undefined}
+      onPointerLeave={event => { if (event.pointerType === 'mouse') setOpen(false) }}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false) }}
+      onKeyDown={event => { if (event.key === 'Escape' && open) { setOpen(false); event.stopPropagation() } }}
+    >{contents}</button>
     : <span {...props} tabIndex={0}>{contents}</span>
 }
 
@@ -51,7 +66,7 @@ export interface ListedTreasury {
   activity?: { active: boolean; payment: bigint; totalSiphoned: bigint; rewards: bigint; interval?: number }
 }
 
-export default function WalletTreasury({ treasury, onConfig, configOpen }: { treasury: ListedTreasury; onConfig: (id: string) => void; configOpen: boolean }) {
+export default function WalletTreasury({ treasury, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
   const { id, address, plan, preview, funding, activity, usdPerCkb } = treasury
   const active = !preview && activity?.active === true
   const rate = usdValue(active ? activity.payment : 0n, usdPerCkb)
@@ -84,20 +99,20 @@ export default function WalletTreasury({ treasury, onConfig, configOpen }: { tre
     : 'this treasury has no rewards yet, so its rewards value is 0 USD.'
 
   return <li data-treasury-id={id} className="wallet-treasury-grid" aria-label={`Treasury ${plan.name}`}>
-    <TreasuryAddress className="wallet-treasury-address-row" address={address} preview={preview} />
+    <TreasuryAddress className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
     <div className="wallet-treasury-identity">
       <h2 className="wallet-treasury-name">{plan.name}</h2>
-      <div className="wallet-treasury-status"><Metric mark={<TapMark active={active} />} value={active ? <Usd text={rate.text} period={period} /> : undefined} tooltip={statusTooltip} /></div>
+      <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Usd text={rate.text} period={period} /> : undefined} tooltip={statusTooltip} /></div>
     </div>
     <div className="wallet-treasury-metrics" aria-label="Treasury summary">
-      <Metric icon={ClockFading} value={compactLifetime(lifetimeEstimate)} tooltip={lifetimeTooltip} />
-      <Metric icon={plan.destroyAt === null ? OctagonMinus : OctagonX} value={plan.destroyAt === null ? 'never' : new Date(plan.destroyAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} tooltip={destruction} />
-      <Metric icon={Pocket} value={savingsChange} tooltip={savingsTooltip} />
-      <Metric icon={Droplets} value={<Usd text={siphoned.text} />} className="treasury-siphoned-icon" tooltip={siphonedTooltip}>
+      <Metric clickTooltip icon={ClockFading} value={compactLifetime(lifetimeEstimate)} tooltip={lifetimeTooltip} />
+      <Metric clickTooltip icon={plan.destroyAt === null ? OctagonMinus : OctagonX} value={plan.destroyAt === null ? 'never' : new Date(plan.destroyAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} tooltip={destruction} />
+      <Metric clickTooltip icon={Pocket} value={savingsChange} tooltip={savingsTooltip} />
+      <Metric clickTooltip icon={Droplets} value={<Usd text={siphoned.text} />} className="treasury-siphoned-icon" tooltip={siphonedTooltip}>
         <span className="treasury-remaining-fill" aria-hidden="true" style={{ transform: `scaleX(${remainingShare ?? 1})` }} />
       </Metric>
-      <Metric icon={HandCoins} value={<Usd text={rewards.text} />} tooltip={rewardsTooltip} />
-      <Metric icon={Settings2} tooltip="view the saved settings for this treasury." onClick={() => onConfig(id)} expanded={configOpen} controls="header-setup-slot" />
+      <Metric clickTooltip icon={HandCoins} value={<Usd text={rewards.text} />} tooltip={rewardsTooltip} />
+      <Metric hideTooltip icon={Settings2} tooltip="view the saved settings for this treasury." onClick={() => onConfig(id)} expanded={configOpen} controls="header-setup-slot" />
     </div>
   </li>
 }
@@ -108,6 +123,7 @@ export function SpendableBalance() {
     <div className="wallet-spendable-row">
       <div className="wallet-spendable-value"><span>0</span><span>USD</span><span className="wallet-spendable-info"><Metric icon={Activity} tooltip="Showing 0 USD until the spendable payment balance and its USD valuation are connected. Treasury funding and planned income are not spendable balance." /></span></div>
       <div className="wallet-spendable-actions" role="group" aria-label="Balance actions">
+        <button type="button" className="header-mark header-icon" aria-label="add" title="add" aria-disabled="true"><Plus strokeWidth={2.5} aria-hidden="true" /></button>
         <button type="button" className="header-mark header-icon" aria-label="send" title="send" aria-disabled="true"><ArrowUp strokeWidth={2.5} aria-hidden="true" /></button>
         <button type="button" className="header-mark header-icon" aria-label="receive" title="receive" aria-disabled="true"><ArrowDown strokeWidth={2.5} aria-hidden="true" /></button>
       </div>

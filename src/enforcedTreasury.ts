@@ -3,7 +3,7 @@ import { validateCreationPlan, validatePlan } from './treasury'
 import type { FundingPlan } from './treasury'
 import { paymentForBalance, fallbackPaymentForBalance } from './treasuryFlow'
 
-export const RESERVE_BYTES = 312
+export const RESERVE_BYTES = 345
 export const ABSOLUTE_TIMESTAMP = 0x4000_0000_0000_0000n
 const MAX = (1n << 64n) - 1n
 const fields = ['balance', 'credit', 'firstDeposit', 'funded', 'activated', 'settled', 'fallback', 'lastEvent', 'released', 'sequence'] as const
@@ -13,10 +13,10 @@ export interface ReserveDeployment { network: 'testnet'; codeHash: ccc.Hex; outP
 export type ReserveCommand = { kind: 'deposit'; cell: ccc.Cell; confirmedAt: bigint } | { kind: 'accrue'; steps: number; claim?: bigint } | { kind: 'claim'; amount: bigint }
 
 export function initialReserve(plan: FundingPlan, owner: ccc.Hex, beneficiary: ccc.Hex, floor: bigint): ReserveState {
-  validatePlan(plan)
+  const valid = validatePlan(plan)
   if (plan.destroyAt !== null) throw new Error('Enforced v1 supports never-destroy treasuries only. Finite retirement is not implemented.')
   if (!plan.wait) throw new Error('Enforced treasuries require the waiting policy.')
-  return { owner, beneficiary, floor, plan, flow: Object.fromEntries(fields.map(k => [k, 0n])) as ReserveFlow }
+  return { owner, beneficiary, floor, plan: { ...valid, recipient: valid.recipient ?? { mode: 'tap' } }, flow: Object.fromEntries(fields.map(k => [k, 0n])) as ReserveFlow }
 }
 export function encodeReserve(s: ReserveState): ccc.Hex {
   validatePlan(s.plan)
@@ -24,20 +24,23 @@ export function encodeReserve(s: ReserveState): ccc.Hex {
   if (/\p{Cc}/u.test(p.name)) throw new Error('Control characters are not permitted in an enforced treasury name.')
   if (!p.wait || !/^0x[0-9a-f]{64}$/i.test(s.owner) || !/^0x[0-9a-f]{64}$/i.test(s.beneficiary) || s.floor <= 0n) throw new Error('Invalid reserve policy.')
   const bytes = new Uint8Array(RESERVE_BYTES), view = new DataView(bytes.buffer)
-  bytes.set(new TextEncoder().encode('TAPRES01')); bytes.set(ccc.bytesFrom(s.owner), 8); bytes.set(ccc.bytesFrom(s.beneficiary), 40); bytes.set(new TextEncoder().encode(p.name), 72)
+  bytes.set(new TextEncoder().encode('TAPRES02')); bytes.set(ccc.bytesFrom(s.owner), 8); bytes.set(ccc.bytesFrom(s.beneficiary), 40); bytes.set(new TextEncoder().encode(p.name), 72)
   const words = [s.floor, BigInt(p.initialDeposit), BigInt(p.payment), BigInt(p.interval), BigInt(p.startAt), BigInt(p.savings ? p.savings.mode === 'dynamic' ? 1 : 2 : 0), BigInt(p.savings?.curve === 'steep' ? 1 : 0), BigInt(p.savings?.minimum ?? 0), BigInt(p.wait.seconds), BigInt(p.wait.rate), BigInt(p.destroyAt ?? 0), ...fields.slice(0, 8).map(k => s.flow[k]), s.flow.released & MAX, s.flow.released >> 64n, s.flow.sequence]
   for (const [i, word] of words.entries()) { if (word < 0n || word > MAX) throw new Error('Invalid reserve amount.'); view.setBigUint64(136 + i * 8, word, true) }
+  if (p.recipient?.mode === 'node') bytes.set(ccc.bytesFrom(p.recipient.publicKey), 312)
   if (reserveCapacity(s) > MAX) throw new Error('Reserve capacity overflow.')
   return ccc.hexFrom(bytes)
 }
 export function decodeReserve(data: ccc.HexLike): ReserveState {
   const b = ccc.bytesFrom(data)
-  if (b.length !== RESERVE_BYTES || new TextDecoder().decode(b.slice(0, 8)) !== 'TAPRES01') throw new Error('Invalid enforced treasury data.')
+  if (b.length !== RESERVE_BYTES || new TextDecoder().decode(b.slice(0, 8)) !== 'TAPRES02') throw new Error('Invalid enforced treasury data.')
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength), w = Array.from({ length: 22 }, (_, i) => view.getBigUint64(136 + i * 8, true))
   if (w[5] > 2n || w[6] > 1n || (w[5] === 0n && (w[6] !== 0n || w[7] !== 0n))) throw new Error('Invalid savings encoding.')
   const name = b.slice(72, 136), end = name.indexOf(0), length = end < 0 ? 64 : end
   if (name.slice(length).some(x => x !== 0)) throw new Error('Non-canonical treasury name.')
   const plan: FundingPlan = { name: new TextDecoder('utf-8', { fatal: true }).decode(name.slice(0, length)), initialDeposit: String(w[1]), payment: String(w[2]), interval: Number(w[3]), startAt: Number(w[4]), startMode: w[4] === 0n ? 'cap' : 'time', savings: w[5] === 0n ? null : { mode: w[5] === 1n ? 'dynamic' : 'capped', curve: w[6] === 0n ? 'linear' : 'steep', minimum: String(w[7]) }, wait: { seconds: Number(w[8]), rate: String(w[9]) }, destroyAt: w[10] === 0n ? null : Number(w[10]) }
+  const node = b.slice(312), recipient: FundingPlan['recipient'] = node.every(x => x === 0) ? { mode: 'tap' } : { mode: 'node', publicKey: ccc.hexFrom(node) }
+  plan.recipient = recipient
   const state = { owner: ccc.hexFrom(b.slice(8, 40)), beneficiary: ccc.hexFrom(b.slice(40, 72)), floor: w[0], plan, flow: Object.fromEntries(fields.map((k, i) => [k, k === 'released' ? w[19] | (w[20] << 64n) : k === 'sequence' ? w[21] : w[11 + i]])) as ReserveFlow }
   if (encodeReserve(state) !== ccc.hexFrom(b)) throw new Error('Non-canonical reserve encoding.')
   return state
@@ -130,7 +133,7 @@ export async function loadEnforcedReserves(client: ccc.Client, owner: ccc.Hex, d
   }
   return found
 }
-async function confirmedReserveIdentity(client: ccc.Client, cell: ccc.Cell): Promise<boolean> {
+export async function confirmedReserveIdentity(client: ccc.Client, cell: ccc.Cell): Promise<boolean> {
   // Follow a recent continuation back to a six-confirmation ancestor. Waiting
   // for every fresh update itself to age would make an active treasury flicker.
   const tip = await client.getTipHeader(), type = cell.cellOutput.type!

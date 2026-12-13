@@ -1,4 +1,4 @@
-import { ArrowDownToLine, CalendarClock, Coins, Droplet, Hourglass, Infinity as InfinityIcon, Play, Repeat2, TrendingDown, Vault } from 'lucide-react'
+import { ArrowDownToLine, CalendarClock, Coins, Droplet, Hourglass, Infinity as InfinityIcon, Play, Repeat2, TrendingDown, Vault, Wallet, Network } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { CSSProperties, ReactNode } from 'react'
 import { formatAmount, intervals, isFundingPlan } from './treasury'
@@ -69,6 +69,11 @@ export default function TreasuryReviewGrid({ plan }: { plan: TreasuryPlan }) {
       icon: plan.destroyAt === null ? InfinityIcon : CalendarClock, motion: 'pulse',
     },
   ]
+  if (funding && plan.recipient) tiles.push(
+    { label: 'Recipient', value: plan.recipient.mode === 'node' ? 'My Fiber node' : 'Tap wallet', detail: plan.recipient.mode === 'node' ? 'Automatic delivery after salary is released. Routing fees are capped at 0.1% of the available balance; only the actual fee is charged.' : 'Tap holds released salary in its shared node and tracks your spending balance.', icon: Wallet, motion: 'slide' },
+    { label: 'Receiving node', value: plan.recipient.mode === 'node' ? plan.recipient.publicKey : 'Tap-operated shared node', detail: plan.recipient.mode === 'node' ? 'The full saved destination public key. Delivery requires a usable channel route.' : 'No separate user node is created.', icon: Network, motion: 'pulse' },
+    { label: 'Deposit routes', value: 'On-chain or Fiber', detail: 'Fiber invoices are linked to this treasury. Paid invoices await on-chain funding; deposits do not become spendable salary immediately.', icon: ArrowDownToLine, motion: 'drop' },
+  )
   return <dl className="treasury-review-grid" aria-label="Treasury plan details">
     {tiles.map(({ label, value, detail, icon: Icon, motion }, index) => <div className={`review-detail review-motion-${motion}`} key={label} tabIndex={0} style={{ '--review-index': index } as CSSProperties}>
       <dt><span className="review-detail-icon" aria-hidden="true"><Icon strokeWidth={2.5} /></span><span>{label}</span></dt>

@@ -13,7 +13,7 @@ use tap_policy::{Policy, State, TIMESTAMP};
 const CKB: u64 = 100_000_000;
 #[test]
 fn typescript_and_vm_share_the_same_encoding() {
-    let hex = include_str!("../fixtures/v1-state.hex").trim();
+    let hex = include_str!("../fixtures/v2-state.hex").trim();
     let bytes: Vec<u8> = hex
         .as_bytes()
         .chunks(2)
@@ -74,6 +74,7 @@ impl Case {
         let state = State::initial(Policy {
             owner: owner.calc_script_hash().unpack(),
             beneficiary: payee.calc_script_hash().unpack(),
+            recipient: [0; 33],
             name: [b'x'; 64],
             floor: 1000 * CKB,
             initial: 1000 * CKB,
@@ -344,6 +345,27 @@ fn finite_destroy_plans_are_explicitly_unsupported_in_v1() {
     s.policy.destroy = 4_000_000_000;
     let tx = c.creation(&s);
     assert!(!c.verify(&tx));
+}
+
+#[test]
+fn recipient_choice_is_validated_and_cannot_be_replaced() {
+    let mut c = Case::new();
+    let mut before = c.funded();
+    before.policy.recipient = [1; 33];
+    assert!(State::decode(&before.encode()).is_err());
+    before.policy.recipient = [0; 33];
+    before.policy.recipient[0] = 2;
+    before.policy.recipient[32] = 1;
+    let after = before.accrue(160, 1).unwrap();
+    let valid = c.transition(&before, &after, 2, 1, 0, 160);
+    assert!(c.verify(&valid));
+    let mut changed = after.clone();
+    changed.policy.recipient[32] = 2;
+    let bad = c.transition(&before, &changed, 2, 1, 0, 160);
+    assert!(!c.verify(&bad));
+    changed.policy.recipient = [0; 33];
+    let bad = c.transition(&before, &changed, 2, 1, 0, 160);
+    assert!(!c.verify(&bad));
 }
 
 #[test]

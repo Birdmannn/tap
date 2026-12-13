@@ -1,0 +1,92 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, Check, Copy, FileText, LoaderCircle } from 'lucide-react'
+import type { BrowserTreasury } from './browserTreasuries'
+import type { TreasuryAccount } from './treasury'
+import type { Wallet } from './wallet'
+import { formatAmount, parseAmount } from './treasury'
+import { nodePublicKey } from './treasuryRecipient'
+import { createDepositInvoice, depositInvoiceStatus, receiveInfo } from './depositApi'
+import type { DepositInvoice, FiberReceiveInfo } from './depositApi'
+
+export default function TreasuryReceive({ treasury, preview, notify, onClose }: { treasury: BrowserTreasury | TreasuryAccount; preview: boolean; notify: Wallet['notify']; onClose: () => void }) {
+  const panel = useRef<HTMLElement>(null), controller = useRef<AbortController | null>(null), latestNotify = useRef(notify)
+  const [info,setInfo] = useState<FiberReceiveInfo | null>(null), [problem,setProblem] = useState(''), [amount,setAmount] = useState(''), [busy,setBusy] = useState(false), [invoice,setInvoice] = useState<DepositInvoice | null>(null), [copied,setCopied] = useState(false)
+  const enforced = !preview && 'reserve' in treasury && Boolean(treasury.reserve)
+  const typeHash = 'state' in treasury ? treasury.state.cellOutput.type?.hash() : undefined
+  useLayoutEffect(() => {
+    latestNotify.current = notify
+  },[notify])
+  useLayoutEffect(() => {
+    panel.current?.closest('.header-setup-surface')?.scrollTo({top:0,behavior:'instant'})
+    panel.current?.querySelector('button')?.focus({preventScroll:true})
+  },[])
+  useEffect(() => {
+    const abort = new AbortController()
+    void receiveInfo(abort.signal).then(data => {
+      if (data.network !== 'testnet' || !data.assets?.some(a => a.id === 'ckb')) throw new Error('The receive service is on an unsupported network.')
+      data.nodePublicKey = nodePublicKey(data.nodePublicKey)
+      setInfo(data)
+    }).catch(error => { if (!abort.signal.aborted) setProblem(error instanceof Error ? error.message : 'Fiber receiving is unavailable.') })
+    return () => { abort.abort(); controller.current?.abort() }
+  },[])
+  useEffect(() => {
+    if (!invoice || ['funded','cancelled'].includes(invoice.status)) return
+    const abort = new AbortController()
+    const timer = window.setInterval(() => {
+      void depositInvoiceStatus(invoice.id,abort.signal).then(next => {
+        if (next.id !== invoice.id || next.invoice !== invoice.invoice || next.amount !== invoice.amount || next.asset !== 'ckb') throw new Error('Invoice status did not match this deposit.')
+        setInvoice(previous => previous?.id === next.id ? next : previous)
+      }).catch(() => { /* Keep the invoice and its last confirmed status during an outage. */ })
+    },5000)
+    return () => { abort.abort(); clearInterval(timer) }
+  },[invoice])
+  useEffect(() => {
+    if (!enforced || !typeHash) return
+    const abort=new AbortController()
+    try {
+      const saved=JSON.parse(sessionStorage.getItem(`tap.deposit.request.v1:${typeHash}`) ?? 'null') as {id:string;amount:string} | null
+      if (saved && typeof saved.id==='string' && /^[1-9]\d*$/.test(saved.amount)) {
+        void depositInvoiceStatus(saved.id,abort.signal).then(result=>{
+          if(result.id!==saved.id || result.amount!==saved.amount || result.asset!=='ckb' || !result.invoice.startsWith('fibt1'))throw new Error('Saved invoice mismatch.')
+          if(result.status!=='funded'){setAmount(formatAmount(saved.amount));setInvoice(result)}
+          else sessionStorage.removeItem(`tap.deposit.request.v1:${typeHash}`)
+        }).catch(()=>{ /* Retrying the same amount reuses the saved request ID. */ })
+      }
+    } catch { /* No saved request to resume. */ }
+    return()=>abort.abort()
+  },[enforced,typeHash])
+  useEffect(() => { if (!copied) return; const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer) },[copied])
+  async function generate() {
+    if (busy || !enforced || !typeHash || !info?.depositsEnabled) return
+    try {
+      const value = parseAmount(amount).toString(), key = `tap.deposit.request.v1:${typeHash}`
+      let saved: {id:string;amount:string} | undefined
+      try { saved=invoice && ['cancelled','funded'].includes(invoice.status) ? undefined : JSON.parse(sessionStorage.getItem(key) ?? 'null') } catch { /* Start a new durable request below. */ }
+      if (!saved || saved.amount !== value || typeof saved.id !== 'string') saved={id:crypto.randomUUID(),amount:value}
+      sessionStorage.setItem(key,JSON.stringify(saved))
+      setBusy(true); controller.current=new AbortController()
+      const result=await createDepositInvoice(typeHash,saved.id,value,controller.current.signal)
+      if (result.id!==saved.id || result.amount!==value || result.asset!=='ckb' || !result.invoice.startsWith('fibt1')) throw new Error('The service returned an unexpected deposit invoice.')
+      setCopied(false); setInvoice(result); latestNotify.current('fiber invoice generated')
+    } catch(error) { if (!controller.current?.signal.aborted) latestNotify.current(error instanceof Error ? error.message : 'Invoice generation failed. Retry the same request.','error') }
+    finally { if (!controller.current?.signal.aborted) setBusy(false) }
+  }
+  const status = invoice?.status === 'cancelled' ? 'invoice cancelled or expired. you can generate another invoice.' : invoice?.status === 'funded' ? 'deposit confirmed on-chain; the treasury will apply its schedule.' : invoice && ['paid','submitting','funding','unknown'].includes(invoice.status) ? 'payment received; waiting for treasury funding confirmation.' : 'waiting for payment.'
+  return <section ref={panel} className="treasury-panel treasury-config-panel treasury-receive-panel" aria-label={`Fiber receive for ${treasury.plan.name}`}>
+    <div className="treasury-section-heading treasury-section-heading-review"><button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="Close Fiber receive" title="back" onClick={onClose}><ArrowLeft strokeWidth={2.5} aria-hidden="true" /></button><h2>Receive</h2></div>
+    <div className="treasury-form treasury-flow-form">
+      <p className="flow-intro">fund your next rhythm.<span>{treasury.plan.name}</span></p>
+      <div className="flow-field"><label htmlFor="treasury-receive-node">Tap receiving node</label><p className="flow-help">This is Tap’s shared Fiber node. Generate an invoice below so your payment is assigned to this treasury. Sending to the public key alone does not identify your treasury.</p><output className="receive-public-key" id="treasury-receive-node">{info?.nodePublicKey ?? (problem ? 'unavailable' : 'connecting…')}</output></div>
+      <form onSubmit={event => {event.preventDefault();void generate()}} aria-label="Generate treasury invoice">
+        <div className="treasury-form-grid">
+          <div className="flow-field"><label htmlFor="receive-amount">Amount</label><p className="flow-help">How much to deposit, in the selected token. The invoice must cover the treasury’s minimum on-chain output.</p><input id="receive-amount" inputMode="decimal" autoComplete="off" required value={amount} placeholder="100" onChange={event=>{if (/^\d*(?:\.\d{0,8})?$/.test(event.target.value)) setAmount(event.target.value)}} disabled={busy || Boolean(invoice && !['cancelled','funded'].includes(invoice.status))} /></div>
+          <div className="flow-field flow-select"><label htmlFor="receive-token">Token</label><p className="flow-help">CKB on testnet is currently supported. Other tokens require matching treasury and channel support.</p><select id="receive-token" value="ckb" onChange={()=>{}} disabled={busy || Boolean(invoice && !['cancelled','funded'].includes(invoice.status))}><option value="ckb">CKB · testnet</option></select></div>
+        </div>
+        {preview ? <p className="flow-help receive-availability">This treasury is saved in your browser only. It cannot receive funds yet.</p> : !enforced ? <p className="flow-help receive-availability">Fiber deposits require a confirmed salary treasury.</p> : (!info?.depositsEnabled || problem) && <p className="flow-help receive-availability">{problem || 'Treasury invoice generation is not enabled yet.'}</p>}
+        {(!invoice || ['cancelled','funded'].includes(invoice.status)) && <div className="receive-generate"><button className="header-mark header-icon form-action-icon" type="submit" aria-label="generate invoice" title="generate invoice" disabled={busy || !enforced || !info?.depositsEnabled}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} /> : <FileText strokeWidth={2.5} />}</button><p className="flow-help">generate invoice</p></div>}
+      </form>
+      {invoice && <div className="receive-invoice"><label htmlFor="receive-invoice">{formatAmount(invoice.amount)} CKB invoice</label><textarea id="receive-invoice" value={invoice.invoice} readOnly rows={4} /><button type="button" className="header-mark header-icon form-action-icon" aria-label="copy Fiber invoice" title="copy invoice" onClick={()=>{void navigator.clipboard.writeText(invoice.invoice).then(()=>{setCopied(true);latestNotify.current('fiber invoice copied')}).catch(()=>latestNotify.current('invoice copy failed','error'))}}>{copied ? <Check strokeWidth={2.5} /> : <Copy strokeWidth={2.5} />}</button><p className="flow-help" role="status">{status}</p></div>}
+      <p className="flow-help">A paid Fiber invoice waits for on-chain treasury funding. It is not immediately spendable salary.</p>
+    </div>
+  </section>
+}

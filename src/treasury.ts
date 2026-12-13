@@ -2,6 +2,8 @@ import { ccc } from '@ckb-ccc/core'
 import { buildEnforcedCreation, loadEnforcedReserves } from './enforcedTreasury'
 import type { ReserveState } from './enforcedTreasury'
 import { enforcedConfig } from './enforcedConfig'
+import { validateRecipient } from './treasuryRecipient'
+import type { TreasuryRecipient } from './treasuryRecipient'
 
 export const TYPE_ID_CODE_HASH = '0x00000000000000000000000000000000000000000000000000545950455f4944'
 const MAX_AMOUNT = (1n << 64n) - 1n
@@ -52,6 +54,8 @@ export interface FundingPlan {
   savings: SavingsPolicy | null
   // Absent only on existing v3 plans. New setup always records a wait policy.
   wait?: WaitPolicy
+  // Absent on older plans; their released salary stays in the Tap wallet.
+  recipient?: TreasuryRecipient
   destroyAt: number | null
 }
 
@@ -60,7 +64,7 @@ export function isFundingPlan(plan: TreasuryPlan): plan is FundingPlan { return 
 
 interface StateData {
   protocol: typeof MARKER
-  version: 1 | 2 | 3 | 4
+  version: 1 | 2 | 3 | 4 | 5
   mode: 'owner-controlled'
   owner: string
   plan: TreasuryPlan
@@ -138,7 +142,8 @@ export function validatePlan(value: TreasuryPlan): TreasuryPlan {
       if (typeof policy.rate !== 'string' || !/^[1-9]\d*$/.test(policy.rate) || BigInt(policy.rate) > MAX_WAIT_RATE) throw new Error('Choose a fallback rate between 0.00000001% and 0.0001% per minute.')
       wait = { seconds: policy.seconds, rate: policy.rate }
     }
-    return { name, initialDeposit: value.initialDeposit, payment: value.payment, interval: value.interval, startMode: value.startMode, startAt: value.startAt, savings, destroyAt: value.destroyAt, ...(wait ? { wait } : {}) }
+    const recipient = value.recipient === undefined ? undefined : validateRecipient(value.recipient)
+    return { name, initialDeposit: value.initialDeposit, payment: value.payment, interval: value.interval, startMode: value.startMode, startAt: value.startAt, savings, destroyAt: value.destroyAt, ...(wait ? { wait } : {}), ...(recipient ? { recipient } : {}) }
   }
   validateAmount(value.budget)
   validateAmount(value.daily)
@@ -148,7 +153,7 @@ export function validatePlan(value: TreasuryPlan): TreasuryPlan {
 
 export function encodePlan(plan: TreasuryPlan, owner: string): ccc.Hex {
   if (!/^0x[0-9a-f]{64}$/i.test(owner)) throw new Error('Invalid treasury owner.')
-  const data: StateData = { protocol: MARKER, version: isFundingPlan(plan) ? plan.wait === undefined ? 3 : 4 : 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
+  const data: StateData = { protocol: MARKER, version: isFundingPlan(plan) ? plan.recipient ? 5 : plan.wait === undefined ? 3 : 4 : 2, mode: 'owner-controlled', owner, plan: validatePlan(plan) }
   return ccc.hexFrom(new TextEncoder().encode(JSON.stringify(data)))
 }
 
@@ -164,9 +169,9 @@ export function decodePlan(data: ccc.HexLike, owner: string): TreasuryPlan | und
     const bytes = ccc.bytesFrom(data)
     if (bytes.length > 2048) return
     const state = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as StateData
-    if (state.protocol !== MARKER || ![1, 2, 3, 4].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
+    if (state.protocol !== MARKER || ![1, 2, 3, 4, 5].includes(state.version) || state.mode !== 'owner-controlled' || state.owner !== owner) return
     if (!state.plan || (state.version >= 3) !== isFundingPlan(state.plan)) return
-    if (isFundingPlan(state.plan) && (state.version === 4) !== (state.plan.wait !== undefined)) return
+    if (isFundingPlan(state.plan) && ((state.version < 5 && (state.version === 4) !== (state.plan.wait !== undefined)) || (state.version === 5) !== (state.plan.recipient !== undefined))) return
     // Earlier plans had no destruction policy. Treat them conservatively as never.
     return validatePlan(state.version === 1 ? { ...state.plan, destroyAt: null } : state.plan)
   } catch { return undefined }

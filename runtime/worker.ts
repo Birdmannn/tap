@@ -4,6 +4,7 @@ import type { ReserveCommand, ReserveDeployment } from '../src/enforcedTreasury.
 import { FiberClient } from './fiber.ts'
 import { PaymentLedger } from './ledger.ts'
 import { verifyReleasedSalary } from './releases.ts'
+import { TreasuryDeposits } from './treasuryDeposits.ts'
 
 export async function verifyNode(client: ccc.Client, fiber: FiberClient) {
   const info = await fiber.call<{ chain_hash?: string; channel_count?: string }>('node_info')
@@ -19,11 +20,12 @@ export class ReleaseWorker {
   }
   async once() {
     const client = this.signer.client
-    for (const payment of this.ledger.db.prepare("SELECT hash FROM payments WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatch(this.fiber, payment.hash as string)
     await verifyReserveDeployment(client, this.deployment)
     const { funding } = await verifyNode(client, this.fiber)
     const feeLock = (await this.signer.getRecommendedAddressObj()).script
     if (feeLock.eq(funding)) throw new Error('Use a separate operator fee wallet; salary must not pay CKB maintenance fees.')
+    for (const payment of this.ledger.db.prepare("SELECT hash FROM payments WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatch(this.fiber, payment.hash as string)
+    for (const job of this.ledger.db.prepare("SELECT id FROM salary_deliveries WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatchSalary(this.fiber, job.id as string)
     const pending = this.ledger.db.prepare("SELECT * FROM chain_jobs WHERE status NOT IN ('done','rejected')").all()
     for (const job of pending) {
       const response = await client.getTransactionNoCache(job.hash as ccc.Hex)
@@ -34,6 +36,20 @@ export class ReleaseWorker {
       if (BigInt(job.claim_amount as string) > 0n) this.ledger.credit(await verifyReleasedSalary(client, this.deployment, job.hash as ccc.Hex, funding))
       this.ledger.db.prepare("UPDATE chain_jobs SET status='done' WHERE hash=?").run(job.hash)
     }
+    // Policy and release were stored atomically. A restart between receipt
+    // crediting and scheduling cannot turn an automatic payout into free funds.
+    const deliveries = this.ledger.db.prepare("SELECT r.id,p.public_key FROM releases r JOIN release_recipients p ON p.receipt=r.id LEFT JOIN salary_deliveries d ON d.id=r.id WHERE p.public_key<>'' AND d.id IS NULL").all()
+    for (const delivery of deliveries) {
+      try { this.ledger.reserveSalary(delivery.id as string, delivery.public_key as string) }
+      catch (error) {
+        if (error instanceof Error && /uncertain|No released salary/.test(error.message)) continue
+        throw error
+      }
+      await this.ledger.dispatchSalary(this.fiber, delivery.id as string)
+    }
+    const deposits = new TreasuryDeposits(this.signer, this.deployment, this.fiber, this.ledger)
+    await deposits.once(!this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get())
+    if (deposits.active() || this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get()) return
     const now = await chainMedianTime(client)
     const prefix = ccc.Script.from({ codeHash: this.deployment.codeHash, hashType: 'data1', args: '0x' })
     let scanned = 0
@@ -63,7 +79,14 @@ export class ReleaseWorker {
       const signed = await this.signer.signTransaction(prepared.transaction), hash = signed.hash()
       if (expectedHash !== hash) throw new Error('Signer changed a prepared reserve transaction.')
       const amount = prepared.after.flow.released - prepared.before.flow.released
-      this.ledger.db.prepare("INSERT INTO chain_jobs VALUES(?,?,?,?,?,'submitting')").run(hash, treasury, `${cell.outPoint.txHash}:${cell.outPoint.index}`, signed.stringify(), String(amount))
+      this.ledger.db.exec('BEGIN IMMEDIATE')
+      try {
+        // The same operator wallet backs deposits and pays maintenance fees.
+        // Serialize its signed jobs across workers to avoid input collisions.
+        if (deposits.active() || this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get()) { this.ledger.db.exec('ROLLBACK'); return }
+        this.ledger.db.prepare("INSERT INTO chain_jobs VALUES(?,?,?,?,?,'submitting')").run(hash, treasury, `${cell.outPoint.txHash}:${cell.outPoint.index}`, signed.stringify(), String(amount))
+        this.ledger.db.exec('COMMIT')
+      } catch (error) { this.ledger.db.exec('ROLLBACK'); throw error }
       // Persist before submitting. A lost response freezes this state until its
       // recorded hash is reconciled or explicitly rebroadcast as identical bytes.
       try {
@@ -71,6 +94,7 @@ export class ReleaseWorker {
         if (sent !== hash) throw new Error('Unexpected transaction hash.')
         this.ledger.db.prepare("UPDATE chain_jobs SET status='pending' WHERE hash=?").run(hash)
       } catch { this.ledger.db.prepare("UPDATE chain_jobs SET status='unknown' WHERE hash=?").run(hash) }
+      return
     }
   }
   async rebroadcast(hash: ccc.Hex) {

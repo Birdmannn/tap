@@ -4,6 +4,7 @@ import { Check, ChevronDown, LoaderCircle, X } from 'lucide-react'
 import { DEFAULT_WAIT_RATE, DEFAULT_WAIT_SECONDS, formatAmount, intervals, parseAmount, parseWaitRate } from './treasury'
 import type { FundingPlan, SavingsPolicy } from './treasury'
 import { fallbackPaymentForBalance, paymentForBalance } from './treasuryFlow'
+import { validateRecipient } from './treasuryRecipient'
 
 const waitUnits = { minute: 60, hour: 3600, day: 86400 } as const
 
@@ -98,6 +99,8 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
   const [minimum, setMinimum] = useState('')
   const [destruction, setDestruction] = useState('never')
   const [ends, setEnds] = useState('')
+  const [recipientMode, setRecipientMode] = useState<'tap' | 'node'>('tap')
+  const [recipientKey, setRecipientKey] = useState('')
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -112,6 +115,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
         startMode, startAt, destroyAt,
         wait: { seconds: Number(waitDuration) * waitUnits[waitUnit], rate: parseWaitRate(waitRate) },
         savings: savings ? { mode: savingsMode, curve, minimum: parseAmount(minimum).toString() } : null,
+        recipient: validateRecipient(recipientMode === 'tap' ? { mode: 'tap' } : { mode: 'node', publicKey: recipientKey }),
       })
     } catch (cause) { onError(cause instanceof Error ? cause.message : 'Check your treasury details.') }
   }
@@ -201,6 +205,19 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
         {destruction === 'date' && <Field id="treasury-destroy-at" label="Earliest destruction date" help="Choose a future date after your planned start. Destruction itself is not enabled yet, and this date will be recorded with your plan.">
           <input id="treasury-destroy-at" aria-describedby="treasury-destroy-at-help" type="datetime-local" required value={ends} onChange={event => setEnds(event.target.value)} disabled={busy} />
         </Field>}
+      </div>
+    </section>
+    <section className="flow-section" aria-labelledby="flow-recipient-title">
+      <span className="flow-section-number" aria-hidden="true">05</span>
+      <div className="flow-section-body"><h3 id="flow-recipient-title">choose where it flows.</h3>
+        <Choices title="Recipient options" help="Choose where released salary goes. Your unreleased funds stay in the treasury. This choice is saved with your plan." name="treasury-recipient" value={recipientMode} disabled={busy} onChange={setRecipientMode} options={[
+          { value: 'node', label: 'I have a node', help: 'Send released salary to your Fiber node automatically. Your node needs a working route and receiving liquidity. Up to 0.1% of each available balance is reserved for routing; only the actual fee is charged.' },
+          { value: 'tap', label: "I don't have a node", help: 'Use Tap’s shared Fiber node. Tap holds released funds and tracks your spendable balance separately from your treasury deposits. No separate node is created.' },
+        ]} />
+        {recipientMode === 'node' && <Field id="treasury-node-public-key" label="Fiber node public key" help="Paste the full compressed public key from your node, beginning with 02 or 03, optionally prefixed with 0x. This is not a CKB wallet address. Double-check the destination before saving; a valid key alone does not prove the node is online or belongs to you.">
+          <input id="treasury-node-public-key" aria-describedby="treasury-node-public-key-help" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} required value={recipientKey} onChange={event => setRecipientKey(event.target.value)} placeholder="0x02…" disabled={busy} />
+        </Field>}
+        <p className="flow-help">Treasuries support an on-chain deposit address and a Fiber invoice issued by Tap for that treasury. A Fiber deposit waits for on-chain funding before it counts toward the treasury minimum. Deposits are not immediately spendable salary.{storageMode === 'browser' && ' Browser-saved plans cannot receive funds yet.'}</p>
       </div>
     </section>
     <div className="treasury-actions flow-form-actions">

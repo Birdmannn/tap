@@ -5,15 +5,16 @@ mod wide {
 }
 use wide::U256;
 
-pub const LENGTH: usize = 312;
+pub const LENGTH: usize = 345;
 pub const MAX_STEPS: u16 = 4096;
 pub const TIMESTAMP: u64 = 0x4000_0000_0000_0000;
-pub const MAGIC: &[u8; 8] = b"TAPRES01";
+pub const MAGIC: &[u8; 8] = b"TAPRES02";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub owner: [u8; 32],
     pub beneficiary: [u8; 32],
+    pub recipient: [u8; 33],
     pub floor: u64,
     pub name: [u8; 64],
     pub initial: u64,
@@ -78,7 +79,8 @@ impl Policy {
         {
             return Err(Error::Policy);
         }
-        if self.floor == 0
+        if (self.recipient != [0; 33] && !matches!(self.recipient[0], 2 | 3))
+            || self.floor == 0
             || self.initial == 0
             || self.payment == 0
             || self.payment > self.initial
@@ -163,6 +165,7 @@ impl State {
         for (i, word) in words.iter().enumerate() {
             bytes[136 + i * 8..144 + i * 8].copy_from_slice(&word.to_le_bytes());
         }
+        bytes[312..345].copy_from_slice(&p.recipient);
         bytes
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -181,6 +184,7 @@ impl State {
             policy: Policy {
                 owner: bytes[8..40].try_into().unwrap(),
                 beneficiary: bytes[40..72].try_into().unwrap(),
+                recipient: bytes[312..345].try_into().unwrap(),
                 name: bytes[72..136].try_into().unwrap(),
                 floor: w[0],
                 initial: w[1],
@@ -361,6 +365,7 @@ mod tests {
         State::initial(Policy {
             owner: [1; 32],
             beneficiary: [2; 32],
+            recipient: [0; 33],
             name: [b'x'; 64],
             floor: 500,
             initial: 1000,
@@ -432,7 +437,7 @@ mod counter_tests {
     use super::*;
     #[test]
     fn cumulative_release_is_not_limited_to_one_cells_capacity_range() {
-        let bytes = include_str!("../../tests/fixtures/v1-state.hex").trim();
+        let bytes = include_str!("../../tests/fixtures/v2-state.hex").trim();
         let mut encoded = [0u8; LENGTH];
         for (i, pair) in bytes.as_bytes().chunks(2).enumerate() {
             encoded[i] = u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap();

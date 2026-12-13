@@ -70,3 +70,47 @@ test('only verified terminal failure returns reserved funds; invalid fees stay u
     assert.equal((await ledger.dispatch(fiber(() => ({ payment_hash: other, status: 'Success', fee: '0x3' })).node, other)).status, 'unknown')
   } finally { ledger.close() }
 })
+
+const nodeKey = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+test('automatic salaries use the immutable receipt recipient, reserve fees, and cannot also be spent manually', async () => {
+  const ledger = new PaymentLedger(':memory:'), f = fiber(() => ({ payment_hash: hash, status: 'Success', fee: '0x2' }))
+  try {
+    ledger.credit({ id: 'release:0', treasury: 't', owner: 'a', amount: 10000n, recipient: { mode: 'node', publicKey: nodeKey } })
+    assert.throws(() => ledger.reserve('a','t',other,'invoice',100n,0n), /automatically/)
+    assert.throws(() => ledger.reserveSalary('release:0', `0x03${nodeKey.slice(4)}`), /recipient/)
+    ledger.reserveSalary('release:0', nodeKey)
+    assert.equal(ledger.balance('t','a'),0n)
+    assert.equal((await ledger.dispatchSalary(f.node,'release:0')).status,'succeeded')
+    assert.equal(ledger.balance('t','a'),8n)
+    ledger.reserveSalary('release:0',nodeKey)
+    await ledger.dispatchSalary(f.node,'release:0')
+    assert.deepEqual(f.calls,['send_payment'])
+  } finally { ledger.close() }
+})
+test('a lost keysend reply is recovered by its durable reference without creating another payment', async () => {
+  const dir = mkdtempSync(join(tmpdir(),'tap-keysend-')), file = join(dir,'ledger.sqlite')
+  let ledger = new PaymentLedger(file)
+  const reference = 'release:0', encoded = `0x${Buffer.from(reference).toString('hex')}`
+  const f = fiber(method => {
+    if (method === 'send_payment') throw new Error('Reply lost')
+    return { payments: [{ payment_hash: hash, status: 'Success', fee: '0x0', custom_records: { '0x7461': encoded } }] }
+  })
+  try {
+    ledger.credit({ id: reference, treasury: 't', owner: 'a', amount: 10000n, recipient: { mode: 'node', publicKey: nodeKey } })
+    ledger.reserveSalary(reference,nodeKey)
+    assert.equal((await ledger.dispatchSalary(f.node,reference)).status,'unknown')
+    ledger.close(); ledger = new PaymentLedger(file)
+    assert.equal((await ledger.dispatchSalary(f.node,reference)).status,'succeeded')
+    assert.deepEqual(f.calls,['send_payment','list_payments'])
+  } finally { ledger.close(); rmSync(dir,{recursive:true,force:true}) }
+})
+test('missing keysend recovery evidence keeps funds reserved and never retries the send', async () => {
+  const ledger = new PaymentLedger(':memory:'), f = fiber(method => { if (method === 'send_payment') throw new Error('Lost'); return { payments: [] } })
+  try {
+    ledger.credit({ id: 'r', treasury: 't', owner: 'a', amount: 10000n, recipient: { mode: 'node', publicKey: nodeKey } })
+    ledger.reserveSalary('r',nodeKey)
+    await ledger.dispatchSalary(f.node,'r'); await ledger.dispatchSalary(f.node,'r')
+    assert.equal(ledger.balance('t','a'),0n)
+    assert.deepEqual(f.calls,['send_payment','list_payments'])
+  } finally { ledger.close() }
+})

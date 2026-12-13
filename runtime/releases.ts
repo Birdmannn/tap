@@ -23,5 +23,5 @@ export async function verifyReleasedSalary(client: ccc.Client, deployment: Reser
   if (amount <= 0n || before.owner !== after.owner) throw new Error('This transaction did not release new salary.')
   const sum = (cells: ccc.CellOutput[]) => cells.filter(c => c.lock.eq(fundingLock)).reduce((total, c) => total + c.capacity, 0n)
   if (sum(tx.transaction.outputs) - sum(resolved.map(c => c.cellOutput)) < amount) throw new Error('The Fiber funding wallet did not receive the release.')
-  return { id: `${txHash}:${index}`, treasury: cell.type!.hash(), owner: after.owner, amount }
+  return { id: `${txHash}:${index}`, treasury: cell.type!.hash(), owner: after.owner, amount, recipient: after.plan.recipient }
 }

@@ -362,7 +362,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
           {hasFeedback && <WalletFeedback wallet={wallet} paused={hovered} />}
         </div>
       </div>
-      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
+      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? draft.configView === 'receive' ? 'Treasury Fiber receive' : 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
     </header>
   </div>
 }

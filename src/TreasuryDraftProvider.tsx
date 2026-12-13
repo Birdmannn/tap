@@ -9,6 +9,7 @@ export default function TreasuryDraftProvider({ children, onNavigate = navigate 
   const [suspended, setSuspended] = useState(false)
   const [revision, setRevision] = useState(0)
   const [configId, setConfigId] = useState<string | null>(null)
+  const [configView, setConfigView] = useState<'settings' | 'receive'>('settings')
   const destination = useRef<AppPath>('/wallet')
   const suspend = useRef<(() => void) | null>(null)
   const reset = useCallback(() => { setDirty(false); setSuspended(false); setConfigId(null); setRevision(value => value + 1) }, [])
@@ -16,7 +17,7 @@ export default function TreasuryDraftProvider({ children, onNavigate = navigate 
 
   return <TreasuryDraftContext.Provider value={{
     dirty, suspended, confirmation: suspended && dirty, revision, reset, registerSuspension,
-    configId, openConfig: id => setConfigId(id),
+    configId, configView, openConfig: (id, view = 'settings') => { setConfigView(view); setConfigId(id) },
     markDirty: () => setDirty(true),
     requestExit: (path = '/wallet') => {
       if (configId !== null) { suspend.current?.(); setConfigId(null); onNavigate(path); return }

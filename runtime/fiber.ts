@@ -40,8 +40,28 @@ export class FiberClient {
     return this.call<FiberPayment>('send_payment', { invoice, payment_hash: hash, amount: ccc.numToHex(amount), max_fee_amount: ccc.numToHex(maxFee), max_parts: '0x1' })
   }
   get(hash: string) { return this.call<FiberPayment>('get_payment', { payment_hash: hash }) }
-  receive(amount: bigint, description: string) {
+  keysend(publicKey: string, reference: string, amount: bigint, maxFee: bigint) {
+    // FNN 0.10.1 generates its own keysend hash and rejects a supplied hash.
+    // This reference allows recovery through list_payments after a lost reply.
+    return this.call<FiberPayment>('send_payment', { target_pubkey: publicKey, amount: ccc.numToHex(amount), max_fee_amount: ccc.numToHex(maxFee), max_parts: '0x1', keysend: true, custom_records: { '0x7461': ccc.hexFrom(new TextEncoder().encode(reference)) } })
+  }
+  async findKeysend(reference: string): Promise<FiberPayment | undefined> {
+    const encoded = ccc.hexFrom(new TextEncoder().encode(reference))
+    let after: string | undefined
+    for (let page = 0; page < 20; page++) {
+      const result = await this.call<{ payments: (FiberPayment & { custom_records?: Record<string, string> })[]; last_cursor?: string }>('list_payments', { limit: '0x32', ...(after ? { after } : {}) })
+      const matches = result.payments.filter(p => p.custom_records?.['0x7461'] === encoded)
+      if (matches.length > 1) throw new Error('Conflicting automatic salary payments; reconcile manually.')
+      if (matches.length === 1) return matches[0]
+      if (!result.last_cursor || !result.payments.length) return
+      if (result.last_cursor === after) throw new Error('Fiber payment cursor did not advance.')
+      after = result.last_cursor
+    }
+    throw new Error('Fiber payment recovery scan limit reached; reconcile manually.')
+  }
+  invoice(hash: string) { return this.call<{ invoice_address: string; invoice: FiberInvoice; status: string }>('get_invoice', { payment_hash: hash }) }
+  receive(amount: bigint, description: string, preimage?: string) {
     if (amount <= 0n || amount > (1n << 64n) - 1n || description.length > 200) throw new Error('Invalid invoice request.')
-    return this.call<{ invoice_address: string; invoice: FiberInvoice }>('new_invoice', { amount: ccc.numToHex(amount), currency: 'Fibt', description, expiry: '0xe10' })
+    return this.call<{ invoice_address: string; invoice: FiberInvoice }>('new_invoice', { amount: ccc.numToHex(amount), currency: 'Fibt', description, expiry: '0xe10', ...(preimage ? { payment_preimage: preimage } : {}) })
   }
 }

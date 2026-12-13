@@ -16,6 +16,7 @@
     "runtime:doctor": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts doctor",
     "runtime:once": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts once",
     "runtime:watch": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts watch",
+    "runtime:api": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/depositApi.ts",
     "fiber:prepare": "node scripts/fiber-local.mjs prepare",
     "fiber:start": "node scripts/fiber-local.mjs start",
     "fiber:status": "node scripts/fiber-local.mjs status",

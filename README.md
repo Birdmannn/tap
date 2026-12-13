@@ -21,7 +21,7 @@ Set `VITE_CKB_NETWORK=mainnet` or `testnet`, then restart Vite. Optionally confi
 
 ## Implemented
 
-- An opt-in enforced **testnet** reserve, compiled and tested in CKB-VM, with immutable salary policy, earned-credit accounting, fixed-beneficiary releases and an operator Fiber/SQLite service. See [ENFORCEMENT.md](ENFORCEMENT.md) before configuring or funding it. A local unfunded Fiber 0.10.1 node is prepared; the contract is not yet deployed and no routed payment has been verified.
+- An opt-in enforced **testnet** reserve, compiled and tested in CKB-VM, with immutable salary policy, earned-credit accounting, fixed-beneficiary releases and an operator Fiber/SQLite service. Recipient choices support a saved personal node destination or the shared Tap wallet; the private operator service also handles treasury-specific Fiber deposit invoices and on-chain backing settlement. The address-hover file icon opens a Fiber receive panel backed by a local receive-only API (`npm run runtime:api`). Browser outgoing payments, spendable-balance wiring and funded end-to-end verification remain outstanding. See [ENFORCEMENT.md](ENFORCEMENT.md) before configuring or funding it. A local unfunded Fiber 0.10.1 node is prepared; the contract is not yet deployed and no routed payment has been verified.
 
 - JoyID-only CCC `JoyId.CkbSigner` connection, using the same signer implementation as FON. The popup starts directly from the login icon or Connect with JoyID button.
 - Explicit mainnet/testnet JoyID endpoints and metadata.

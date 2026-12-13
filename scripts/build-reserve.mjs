@@ -6,6 +6,6 @@ if (result.status !== 0) process.exit(result.status ?? 1)
 const binary = await readFile(new URL('../contracts/target/riscv64imac-unknown-none-elf/release/tap-reserve', import.meta.url))
 await mkdir(new URL('../contracts/artifacts/', import.meta.url), { recursive: true })
 await writeFile(new URL('../contracts/artifacts/tap-reserve', import.meta.url), binary)
-const info = { protocol: 'TAPRES01', network: 'testnet', codeHash: ccc.hashCkb(binary), byteLength: binary.length, deployed: false }
+const info = { protocol: 'TAPRES02', network: 'testnet', codeHash: ccc.hashCkb(binary), byteLength: binary.length, deployed: false }
 await writeFile(new URL('../contracts/artifacts/build.json', import.meta.url), JSON.stringify(info, null, 2) + '\n')
 console.log(JSON.stringify(info, null, 2))

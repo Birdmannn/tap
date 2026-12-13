@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, FileText } from 'lucide-react'
 
-export default function TreasuryAddress({ address, preview = false, className = '' }: { address: string; preview?: boolean; className?: string }) {
+export default function TreasuryAddress({ address, preview = false, className = '', onReceive, receiveOpen = false }: { address: string; preview?: boolean; className?: string; onReceive?: () => void; receiveOpen?: boolean }) {
   const textRef = useRef<HTMLSpanElement>(null)
   const [display, setDisplay] = useState(address)
   const [copied, setCopied] = useState(false)
@@ -69,7 +69,7 @@ export default function TreasuryAddress({ address, preview = false, className = 
   const truncated = display.includes('...')
   const prefix = truncated ? display.slice(0, display.indexOf('...')) : display
 
-  return <div className={`treasury-address-cell ${className}`}>
+  return <div className={`treasury-address-cell${onReceive ? ' treasury-address-with-receive' : ''} ${className}`}>
     <span ref={textRef} className="wallet-treasury-address" aria-label={address} title={preview ? `preview only · ${address}` : address}>
       <span className="treasury-address-prefix">{prefix}</span>
       {truncated && <><span className="treasury-address-ellipsis">...</span><span className="treasury-address-tail">{address.slice(-6)}</span></>}
@@ -79,6 +79,7 @@ export default function TreasuryAddress({ address, preview = false, className = 
       <span className="treasury-address-check-icon" aria-hidden="true"><Check strokeWidth={2.5} /></span>
       {error && <span className="treasury-address-copy-error" role="alert">copy failed. please try again.</span>}
     </button>
+    {onReceive && <button type="button" className="treasury-address-invoice" aria-label="receive into this treasury with Fiber" title="fiber invoice" aria-controls="header-setup-slot" aria-expanded={receiveOpen} onClick={onReceive}><FileText strokeWidth={2.5} aria-hidden="true" /></button>}
     <span className="sr-only" role="status">{copied ? 'treasury address copied' : ''}</span>
   </div>
 }

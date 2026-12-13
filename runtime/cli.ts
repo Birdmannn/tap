@@ -6,6 +6,7 @@ import { SalaryPayments } from './service.ts'
 import { ReleaseWorker, verifyNode } from './worker.ts'
 import { verifyReserveDeployment } from '../src/enforcedTreasury.ts'
 import { verifyReleasedSalary } from './releases.ts'
+import { TreasuryDeposits } from './treasuryDeposits.ts'
 import type { ReserveDeployment } from '../src/enforcedTreasury.ts'
 
 async function main() {
@@ -45,8 +46,16 @@ async function main() {
     const key = process.env.TAP_OPERATOR_FEE_PRIVATE_KEY || await readFile(process.env.TAP_OPERATOR_FEE_KEY_FILE || '.tap-runtime/fee.key', 'utf8').then(value => value.trim(), () => '')
     if (!key) throw new Error('A funded, separate operator fee wallet is required for reserve maintenance.')
     const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger)
+    const deposits = new TreasuryDeposits(worker.signer, deployment, fiber, ledger)
+    if (command === 'deposit-invoice') { console.log(JSON.stringify(await deposits.create(process.argv[3], process.argv[4], BigInt(process.argv[5])), null, 2)); return }
+    if (command === 'deposit-status') {
+      const row = ledger.db.prepare('SELECT id,treasury,amount,invoice,status,tx_hash FROM treasury_deposits WHERE id=?').get(process.argv[3])
+      if (!row) throw new Error('Unknown deposit request.')
+      console.log(JSON.stringify(row, null, 2)); return
+    }
+    if (command === 'deposit-rebroadcast') { console.log(await deposits.rebroadcast(process.argv[3])); return }
     if (command === 'rebroadcast') { console.log(await worker.rebroadcast(process.argv[3] as ccc.Hex)); return }
-    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, once, watch, quote, pay, or rebroadcast.')
+    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, register, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
     do {
       try { await worker.once() } catch (error) {
         if (command !== 'watch') throw error

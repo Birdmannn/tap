@@ -4,7 +4,7 @@ import TreasuryReviewGrid from './TreasuryReviewGrid'
 import TreasuryAddress from './TreasuryAddress'
 import type { TreasuryPlan } from './treasury'
 
-export default function TreasuryConfiguration({ plan, address, preview, onClose }: { plan: TreasuryPlan; address: string; preview: boolean; onClose: () => void }) {
+export default function TreasuryConfiguration({ plan, address, preview, onClose, onReceive }: { plan: TreasuryPlan; address: string; preview: boolean; onClose: () => void; onReceive?: () => void }) {
   const panelRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     panelRef.current?.closest('.header-setup-surface')?.scrollTo({ top: 0, behavior: 'instant' })
@@ -16,7 +16,7 @@ export default function TreasuryConfiguration({ plan, address, preview, onClose 
       <div><h2>Configuration</h2></div>
     </div>
     <div className="treasury-review">
-      <TreasuryAddress address={address} preview={preview} />
+      <TreasuryAddress address={address} preview={preview} onReceive={onReceive} />
       <TreasuryReviewGrid plan={plan} />
       <p>{preview ? 'Saved in this browser. Preview address only; do not send funds.' : 'Recorded testnet plan. Automatic payments are not active.'}</p>
     </div>

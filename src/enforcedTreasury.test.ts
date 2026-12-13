@@ -18,7 +18,7 @@ function deposit(amount: bigint) {
   return { kind: 'deposit' as const, cell, confirmedAt: 100n }
 }
 test('TypeScript and CKB-VM use the same canonical binary fixture', () => {
-  const golden = `0x${readFileSync(new URL('../contracts/tests/fixtures/v1-state.hex', import.meta.url), 'utf8').trim()}` as ccc.Hex
+  const golden = `0x${readFileSync(new URL('../contracts/tests/fixtures/v2-state.hex', import.meta.url), 'utf8').trim()}` as ccc.Hex
   assert.equal(encodeReserve(initial()), golden)
   assert.deepEqual(decodeReserve(golden), initial())
   const cumulative = initial(); cumulative.flow.released = 1n << 80n

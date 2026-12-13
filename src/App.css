@@ -440,7 +440,7 @@ footer { background: #000; padding-inline: 24px; }
 .wallet-spendable-label { font-family: 'Redaction', Times, serif; font-style: italic; color: #666; font-size: 19px; }
 .wallet-spendable-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-top: 10px; }
 .wallet-spendable-value { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
-.wallet-spendable-actions { --header-height: 62.4px; display: flex; flex-shrink: 0; gap: 8px; margin-left: auto; }
+.wallet-spendable-actions { --header-height: clamp(72px, 7.5vw, 108px); display: flex; flex-shrink: 0; gap: 8px; margin-left: auto; }
 .wallet-spendable-actions .header-mark { color: #171717; }
 .wallet-spendable-actions .header-mark:focus-visible { outline-color: #171717; }
 .wallet-spendable-value > span:nth-child(-n+2) { font-family: 'Redaction 35', Times, serif; font-style: italic; font-weight: 400; }
@@ -469,10 +469,13 @@ footer { background: #000; padding-inline: 24px; }
 .wallet-treasury-status .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
 button.treasury-metric-icon { cursor: pointer; }
 .treasury-metric-icon:is(:hover, :focus-visible) { outline: 0; background: #00000004; transform: none; z-index: 3; }
-.treasury-metric-icon:is(:hover, :focus-visible) svg { transform: translateY(-2px); }
+.treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
 .treasury-remaining-fill { position: absolute; inset: 0; background: #dedede; transform-origin: left center; pointer-events: none; transition: transform 650ms cubic-bezier(.22, 1, .36, 1); }
 .treasury-siphoned-icon > svg { position: relative; }
-.treasury-metric-icon:focus-visible::after, button.treasury-metric-icon:hover::after { content: ''; position: absolute; width: 28px; height: 1px; background: currentColor; bottom: 10px; }
+.treasury-metric-content { position: relative; display: inline-flex; align-items: center; gap: inherit; }
+.treasury-metric-content::after { content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 1px; background: currentColor; opacity: 0; transition: opacity 150ms ease; }
+.treasury-metric-icon:is(:hover, :focus-visible) .treasury-metric-content::after { opacity: 1; }
+.wallet-spendable-info .treasury-metric-content::after { display: none; }
 .treasury-metric-tooltip { position: absolute; z-index: 4; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -4px); width: max-content; max-width: min(300px, 72vw); background: #000; color: #fff; border-radius: 14px; padding: 12px 16px; font-family: 'Redaction', Times, serif; font-size: 16px; font-style: italic; font-weight: 400; text-align: left; line-height: 1.5; letter-spacing: 0; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms, transform 250ms cubic-bezier(.22, 1, .36, 1), visibility 150ms; }
 .treasury-metric-icon:is(:hover, :focus-visible) .treasury-metric-tooltip { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 .wallet-treasury-metrics > .treasury-metric-icon:first-child .treasury-metric-tooltip { left: 0; transform: translate(0, -4px); }
@@ -495,7 +498,6 @@ button.treasury-metric-icon { cursor: pointer; }
 @media (max-width: 760px) {
   .wallet-spendable { margin-top: 18px; margin-bottom: 30px; }
   .wallet-spendable-row { gap: 8px; }
-  .wallet-spendable-actions { --header-height: 49.2px; }
   .wallet-treasury-address-row { padding: 16px; }
   .wallet-treasury-name { padding-block: 18px; }
   .wallet-treasury-identity { grid-template-columns: minmax(0, 1fr) max-content; }
@@ -786,6 +788,35 @@ button.treasury-metric-icon { cursor: pointer; }
 .treasury-address-copied .treasury-address-copy-icon { opacity: 0; transform: scale(.7); }
 .treasury-address-copied .treasury-address-check-icon { opacity: 1; transform: scale(1); }
 .treasury-address-copy-error { position: absolute; bottom: 4px; font-size: 11px; color: #f87171; }
+.treasury-address-with-receive .treasury-address-copy > :is(.treasury-address-copy-icon, .treasury-address-check-icon) { position: relative; left: -24px; }
+.treasury-address-invoice { position: absolute; z-index: 1; inset: 0 auto 0 calc(50% + 2px); width: 44px; border: 0; border-radius: 0; padding: 0; display: grid; place-items: center; background: transparent; color: #000; opacity: 0; transition: opacity 220ms ease; }
+.treasury-address-invoice svg { width: 26px; height: 26px; }
+.treasury-address-invoice:hover { transform: none; }
+.treasury-address-cell:hover .treasury-address-invoice, .treasury-address-invoice:focus-visible { opacity: 1; }
+.treasury-address-cell:has(.treasury-address-invoice:focus-visible) .treasury-address-copy { opacity: 1; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+.treasury-address-invoice:focus-visible { outline: 1px solid currentColor; outline-offset: -4px; }
+.treasury-config-panel .treasury-address-invoice { color: #fff; }
+.receive-public-key { display: block; overflow-wrap: anywhere; font-family: 'Manrope', sans-serif; font-size: clamp(18px, 2vw, 26px); line-height: 1.6; color: #aaa; margin: 0 0 32px; }
+.treasury-receive-panel .treasury-form-grid { align-items: end; }
+.treasury-receive-panel :is(input, select, textarea) { font-family: 'Manrope', sans-serif; }
+.receive-generate { text-align: center; margin: 28px 0; }
+.receive-generate .flow-help { margin-inline: auto; }
+.receive-invoice { border-top: 1px solid #ffffff30; margin-top: 24px; padding-top: 24px; }
+.receive-invoice textarea { display: block; width: 100%; resize: vertical; background: transparent; color: #fff; border: 0; border-bottom: 1px solid #ffffff50; border-radius: 0; padding: 12px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
-  .treasury-address-copy, .treasury-address-copy-icon, .treasury-address-check-icon { transition: none; }
+  .treasury-address-copy, .treasury-address-invoice, .treasury-address-copy-icon, .treasury-address-check-icon { transition: none; }
 }
+
+.wallet-treasury-status > .treasury-metric-icon { align-self: stretch; }
+.wallet-treasury-grid .treasury-metric-click .treasury-metric-tooltip {
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 180ms ease, visibility 0s linear 180ms;
+}
+.wallet-treasury-grid .treasury-metric-click[data-tooltip-open="true"] { z-index: 4; }
+.wallet-treasury-grid .treasury-metric-click[data-tooltip-open="true"] .treasury-metric-tooltip {
+  opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s;
+}
+/* Bridge the gap so the pointer can move from the clicked cell into its tooltip. */
+.treasury-metric-click .treasury-metric-tooltip::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+
+@media (prefers-reduced-motion: reduce) { .wallet-treasury-grid .treasury-metric-click .treasury-metric-tooltip, .treasury-metric-content::after { transition: none; } }

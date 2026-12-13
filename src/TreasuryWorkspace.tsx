@@ -9,6 +9,7 @@ import type { TreasuryManager } from './treasuryManager'
 import { treasuryStorageMode } from './treasuryStorageMode'
 import { useTreasuryDraft } from './treasuryDraft'
 import TreasuryConfiguration from './TreasuryConfiguration'
+import TreasuryReceive from './TreasuryReceive'
 
 interface WorkspaceProps {
   wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; onNavigate: (path: AppPath) => void
@@ -43,7 +44,7 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
   const draft = useTreasuryDraft()
   const { registerSuspension, reset } = draft
   const scrollOffset = useRef(0)
-  const configOrigin = useRef<{ id: string; y: number } | null>(null)
+  const configOrigin = useRef<{ id: string; y: number; view: 'settings' | 'receive' } | null>(null)
   const lastField = useRef<HTMLElement | null>(null)
   const draftRevision = useRef(draft.revision)
   const currentTreasury = useRef(treasury)
@@ -73,16 +74,17 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
   const setupRoute = pathname === '/wallet/setup'
   const configOpen = draft.configId !== null
   const configuredTreasury = treasury.accounts.find(account => account.id === draft.configId)
-  const openConfig = (id: string) => {
-    configOrigin.current = { id, y: window.scrollY }
-    draft.openConfig(id)
+  const openConfig = (id: string, view: 'settings' | 'receive' = 'settings') => {
+    if (!configOrigin.current) configOrigin.current = { id, y: window.scrollY, view }
+    draft.openConfig(id, view)
   }
   useLayoutEffect(() => {
     if (!configOpen && configOrigin.current) {
       const origin = configOrigin.current
       configOrigin.current = null
       window.scrollTo({ top: origin.y, behavior: 'instant' })
-      document.querySelector<HTMLButtonElement>(`[data-treasury-id="${CSS.escape(origin.id)}"] button[aria-controls="header-setup-slot"]`)?.focus({ preventScroll: true })
+      const selector = origin.view === 'receive' ? '.treasury-address-invoice' : '.wallet-treasury-metrics button[aria-controls="header-setup-slot"]'
+      document.querySelector<HTMLButtonElement>(`[data-treasury-id="${CSS.escape(origin.id)}"] ${selector}`)?.focus({ preventScroll: true })
     }
   }, [configOpen])
   useEffect(() => {
@@ -102,12 +104,12 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
     }
   }, [setupOpen, configOpen, setupTarget, draft.revision])
   return <>
-    <WalletPage treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} />
+    <WalletPage treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} onReceive={id => openConfig(id, 'receive')} receiveOpen={draft.configView === 'receive'} />
     {configOpen && configuredTreasury && setupTarget && createPortal(<div className="treasury-setup-page" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); draft.requestExit('/wallet') }
-    }}><TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
+    }}>{draft.configView === 'receive' ? <TreasuryReceive key={configuredTreasury.id} treasury={configuredTreasury} preview={treasury.storageMode === 'browser'} notify={wallet.notify} onClose={() => draft.requestExit('/wallet')} /> : <TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
       address={'previewAddress' in configuredTreasury ? configuredTreasury.previewAddress : configuredTreasury.address}
-      preview={treasury.storageMode === 'browser'} onClose={() => draft.requestExit('/wallet')} /></div>, setupTarget)}
+      preview={treasury.storageMode === 'browser'} onClose={() => draft.requestExit('/wallet')} onReceive={() => openConfig(configuredTreasury.id, 'receive')} />}</div>, setupTarget)}
     {setupRoute && !configOpen && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {
       if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) lastField.current = event.target
     }} onKeyDown={event => {
