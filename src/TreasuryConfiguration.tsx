@@ -4,7 +4,7 @@ import TreasuryReviewGrid from './TreasuryReviewGrid'
 import TreasuryAddress from './TreasuryAddress'
 import type { TreasuryPlan } from './treasury'
 
-export default function TreasuryConfiguration({ plan, address, preview, onClose, onReceive }: { plan: TreasuryPlan; address: string; preview: boolean; onClose: () => void; onReceive?: () => void }) {
+export default function TreasuryConfiguration({ plan, address, enforced, onClose, onReceive }: { plan: TreasuryPlan; address: string; enforced: boolean; onClose: () => void; onReceive?: () => void }) {
   const panelRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
     panelRef.current?.closest('.header-setup-surface')?.scrollTo({ top: 0, behavior: 'instant' })
@@ -16,9 +16,9 @@ export default function TreasuryConfiguration({ plan, address, preview, onClose,
       <div><h2>Configuration</h2></div>
     </div>
     <div className="treasury-review">
-      <TreasuryAddress address={address} preview={preview} onReceive={onReceive} />
+      <TreasuryAddress address={address} onReceive={onReceive} />
       <TreasuryReviewGrid plan={plan} />
-      <p>{preview ? 'Saved in this browser. Preview address only; do not send funds.' : 'Recorded testnet plan. Automatic payments are not active.'}</p>
+      <p>{enforced ? 'Recorded on CKB testnet. This commitment is view-only; only earned salary can be released. Fiber payments depend on the operator and available channel liquidity.' : 'Legacy owner-controlled setup. Salary enforcement and automatic payments are unavailable for this address.'}</p>
     </div>
   </section>
 }

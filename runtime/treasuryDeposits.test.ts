@@ -19,7 +19,7 @@ async function fixture() {
   client.getFeeRate = async () => 1000n
   client.getCellDeps = async (...infos) => infos.flat().map(info => ccc.CellDepInfo.from(info).cellDep)
   const ledger = new PaymentLedger(':memory:')
-  let status = 'Open', lostInvoice = false, lostFunding = false, committed = false, signed: ccc.Transaction | undefined
+  let status = 'Open', lostInvoice = false, lostFunding = false, lostCancel = false, applyCancel = true, payDuringCancel = false, committed = false, signed: ccc.Transaction | undefined
   const calls: string[] = [], invoices = new Map<string, {invoice_address:string;invoice:{currency:string;amount:string;data:{payment_hash:string;timestamp:string;attrs:Record<string,unknown>[]}}}>()
   const fiber = new FiberClient('http://127.0.0.1:8227',undefined, (async (_url,request) => {
     const req=JSON.parse(request!.body as string), p=req.params[0]; calls.push(req.method)
@@ -29,7 +29,12 @@ async function fixture() {
       const payment_hash=ccc.hashCkb(p.payment_preimage), invoice={invoice_address:`fibt1${payment_hash.slice(2)}`,invoice:{currency:'Fibt',amount:p.amount,data:{payment_hash,timestamp:'0x1',attrs:[]}}}
       invoices.set(payment_hash,invoice); if (lostInvoice) throw new Error('Lost invoice creation response'); result=invoice
     } else if (req.method==='get_invoice') { const invoice=invoices.get(p.payment_hash); if (!invoice) throw new Error('Unknown invoice'); result={...invoice,status} }
-    else if(req.method==='cancel_invoice'){status='Cancelled';result={...invoices.get(p.payment_hash),status}}
+    else if(req.method==='cancel_invoice'){
+      if(payDuringCancel){status='Paid';throw new Error('Already paid')}
+      if(applyCancel)status='Cancelled'
+      if(lostCancel)throw new Error('Lost cancellation reply')
+      result={...invoices.get(p.payment_hash),status}
+    }
     else throw new Error(`Unexpected method ${req.method}`)
     return new Response(JSON.stringify({jsonrpc:'2.0',id:req.id,result}))
   }) as typeof fetch)
@@ -40,7 +45,7 @@ async function fixture() {
   client.getTipHeader=async () => ({hash,number:105n}) as ccc.ClientBlockHeader
   const deposits=new TreasuryDeposits(signer,deployment,fiber,ledger)
   deposits.treasury=async () => ({cell,state}) // Identity verification has its own canonical-chain builder tests.
-  return {deposits,ledger,calls,state,treasury:cell.cellOutput.type!.hash(), setStatus:(v:string)=>{status=v}, loseInvoice:()=>{lostInvoice=true},loseFunding:()=>{lostFunding=true},commit:()=>{committed=true}, getSigned:()=>signed}
+  return {deposits,ledger,calls,state,treasury:cell.cellOutput.type!.hash(), setStatus:(v:string)=>{status=v}, loseInvoice:()=>{lostInvoice=true},loseFunding:()=>{lostFunding=true},cancelReply:(lost:boolean,apply=true)=>{lostCancel=lost;applyCancel=apply},payDuringCancel:()=>{payDuringCancel=true},commit:()=>{committed=true}, getSigned:()=>signed}
 }
 
 test('paid Fiber deposits fund the reserve once and never become a spendable salary credit',async()=>{
@@ -93,4 +98,50 @@ test('expired invoices are cancelled on the node before allowing a replacement d
     assert.equal(f.calls.filter(c=>c==='cancel_invoice').length,1)
     assert.equal(f.calls.filter(c=>c==='broadcast').length,0)
   }finally{f.ledger.close()}
+})
+
+test('reset confirms native cancellation, is idempotent, and permits a fresh invoice with a different amount',async()=>{
+  const f=await fixture(),id='deposit_request_reset_01',amount=parseAmount('100')
+  try{
+    const original=await f.deposits.create(id,f.treasury,amount)
+    const cancelled=await f.deposits.cancel(id)
+    assert.deepEqual(cancelled,{...original,amount:String(amount),asset:'ckb',status:'cancelled'})
+    assert.deepEqual(await f.deposits.cancel(id),cancelled)
+    assert.equal(f.calls.filter(c=>c==='cancel_invoice').length,1)
+    const calls=f.calls.length;await f.deposits.once();assert.equal(f.calls.length,calls)
+    await f.deposits.create('deposit_request_reset_02',f.treasury,amount*2n)
+    assert.equal(f.calls.filter(c=>c==='new_invoice').length,2)
+    assert.equal(f.calls.filter(c=>c==='broadcast').length,0)
+  }finally{f.ledger.close()}
+})
+
+test('an uncertain reset retains the active invoice, while a lost successful reply reconciles the same hash',async()=>{
+  const f=await fixture(),id='deposit_request_reset_03',amount=parseAmount('100')
+  try{
+    await f.deposits.create(id,f.treasury,amount)
+    f.cancelReply(true,false)
+    await assert.rejects(f.deposits.cancel(id),/not confirmed/)
+    assert.equal(f.ledger.db.prepare('SELECT status FROM treasury_deposits WHERE id=?').get(id)?.status,'open')
+    await assert.rejects(f.deposits.create('deposit_request_reset_04',f.treasury,amount),/UNIQUE/)
+    f.cancelReply(true,true)
+    assert.equal((await f.deposits.cancel(id)).status,'cancelled')
+    assert.equal(f.calls.filter(c=>c==='new_invoice').length,1)
+  }finally{f.ledger.close()}
+})
+
+test('payment racing a reset and a saved funding transaction cannot be cancelled or forgotten',async()=>{
+  for(const race of [false,true]){
+    const f=await fixture(),id='deposit_request_reset_05',amount=parseAmount('100')
+    try{
+      await f.deposits.create(id,f.treasury,amount)
+      if(race)f.payDuringCancel();else f.setStatus('Paid')
+      await assert.rejects(f.deposits.cancel(id),/cannot be reset|not confirmed/)
+      assert.equal(f.ledger.db.prepare('SELECT status FROM treasury_deposits WHERE id=?').get(id)?.status,'open')
+      await f.deposits.once()
+      const before=f.ledger.db.prepare('SELECT * FROM treasury_deposits WHERE id=?').get(id)
+      await assert.rejects(f.deposits.cancel(id),/cannot be reset/)
+      assert.deepEqual(f.ledger.db.prepare('SELECT * FROM treasury_deposits WHERE id=?').get(id),before)
+      assert.equal(f.calls.filter(c=>c==='broadcast').length,1)
+    }finally{f.ledger.close()}
+  }
 })

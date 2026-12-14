@@ -98,6 +98,21 @@ test('release transaction construction preserves state and pays fees from extern
   assert.equal(built.transaction.outputs[1].lock.hash(), f.payee.hash())
   assert.ok(built.transaction.inputs.length > 1)
 })
+test('the operator can cover the cell minimum to reimburse a final 4 CKB without consuming the storage floor',async()=>{
+  const f=await chainFixture(),state=initialReserve({...plan,payment:String(parseAmount('5'))},owner,f.payee.hash(),parseAmount('1000'))
+  const before=structuredClone(state);before.flow.credit=parseAmount('4');before.flow.lastEvent=100n
+  const scripts=reserveScripts(f.deployment,owner,beneficiary)
+  const cell=ccc.Cell.from({outPoint:{txHash:`0x${'77'.repeat(32)}`,index:0},cellOutput:{...scripts,capacity:reserveCapacity(before)},outputData:encodeReserve(before)})
+  f.cells.push(cell)
+  await assert.rejects(buildReserveTransition(f.signer,cell,{kind:'claim',amount:parseAmount('4')},f.payee,f.deployment),/output minimum/)
+  const built=await buildReserveTransition(f.signer,cell,{kind:'claim',amount:parseAmount('4')},f.payee,f.deployment,{fundMinimum:true})
+  assert.equal(built.after.flow.credit,0n);assert.equal(built.after.flow.released,parseAmount('4'))
+  assert.equal(built.transaction.outputs[0].capacity,state.floor)
+  assert.equal(built.transaction.outputs[1].capacity,parseAmount('61'))
+  const inputs=await Promise.all(built.transaction.inputs.map(input=>input.getCell(f.client)))
+  const extra=inputs.filter(c=>!c.cellOutput.type).reduce((sum,c)=>sum+c.cellOutput.capacity,0n)-built.transaction.outputs.slice(2).reduce((sum,c)=>sum+c.capacity,0n)
+  assert.ok(extra>=parseAmount('57'))
+})
 
 test('addresses wait for a confirmed identity but recent continuations retain that ancestry', async () => {
   const f = await chainFixture(), scripts = reserveScripts(f.deployment, owner, beneficiary), state = initial()

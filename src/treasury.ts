@@ -1,7 +1,8 @@
 import { ccc } from '@ckb-ccc/core'
 import { buildEnforcedCreation, loadEnforcedReserves } from './enforcedTreasury'
 import type { ReserveState } from './enforcedTreasury'
-import { enforcedConfig } from './enforcedConfig'
+import { enforcedConfig, requiredEnforcedConfig } from './enforcedConfig'
+import type { EnforcedConfig } from './enforcedConfig'
 import { validateRecipient } from './treasuryRecipient'
 import type { TreasuryRecipient } from './treasuryRecipient'
 
@@ -219,28 +220,14 @@ async function finishReview(signer: ccc.Signer, tx: ccc.Transaction, details: Om
   return { ...details, signerAddress: await signer.getInternalAddress(), transaction: prepared, hash: prepared.hash(), fee, witnessIndexes }
 }
 
-export async function prepareTreasury(signer: ccc.Signer, plan: TreasuryPlan): Promise<TreasuryReview> {
+export async function prepareTreasury(signer: ccc.Signer, plan: TreasuryPlan, config?: EnforcedConfig): Promise<TreasuryReview> {
   validateCreationPlan(plan)
   const owner = await assertTestnetOwner(signer)
-  const enforcement = enforcedConfig()
-  if (enforcement) {
-    if (!isFundingPlan(plan)) throw new Error('Use a funding-and-wait policy for an enforced treasury.')
-    const beneficiary = await ccc.Address.fromString(enforcement.beneficiary, signer.client)
-    const prepared = await buildEnforcedCreation(signer, plan, beneficiary.script, enforcement.deployment)
-    return { ...await finishReview(signer, prepared.transaction, { action: 'create', owner: owner.toString(), id: prepared.id, plan: validatePlan(plan), storage: prepared.state.floor, returning: 0n }), enforced: { beneficiary: beneficiary.toString() } }
-  }
-  await verifyProxyDeployment(signer.client)
-  const data = encodePlan(plan, owner.script.hash())
-  const type = await ccc.Script.fromKnownScript(signer.client, ccc.KnownScript.TypeId, `0x${'00'.repeat(32)}`)
-  const tx = ccc.Transaction.from({ outputs: [{ lock: owner.script, type }], outputsData: [data] })
-  await tx.completeInputsByCapacity(signer)
-  await tx.completeFeeBy(signer, undefined, undefined, { maxFeeRate: 10_000 })
-  if (!tx.inputs.length) throw new Error('Your wallet needs test CKB for the treasury setup transaction.')
-  const id = ccc.hashTypeId(tx.inputs[0], 0)
-  tx.outputs[0].type!.args = id
-  return finishReview(signer, tx, {
-    action: 'create', owner: owner.toString(), id, plan: validatePlan(plan), storage: tx.outputs[0].capacity, returning: 0n,
-  })
+  const enforcement = config ?? requiredEnforcedConfig()
+  if (!isFundingPlan(plan)) throw new Error('Use a funding-and-wait policy for an enforced treasury.')
+  const beneficiary = await ccc.Address.fromString(enforcement.beneficiary, signer.client)
+  const prepared = await buildEnforcedCreation(signer, plan, beneficiary.script, enforcement.deployment)
+  return { ...await finishReview(signer, prepared.transaction, { action: 'create', owner: owner.toString(), id: prepared.id, plan: validatePlan(plan), storage: prepared.state.floor, returning: 0n }), enforced: { beneficiary: beneficiary.toString() } }
 }
 
 export function assertReviewedTransaction(review: TreasuryReview, signed: ccc.Transaction) {

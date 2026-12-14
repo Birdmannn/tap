@@ -1,3 +1,4 @@
+import {forgetNodeReads} from './nodeReadSession'
 import { ccc } from '@ckb-ccc/core'
 import { JoyId } from '@ckb-ccc/joy-id'
 import { JoyIdA } from '@ckb-ccc/joy-id/advanced'
@@ -109,6 +110,7 @@ export function useJoyId() {
     setNotice('')
     try {
       await joyIdSigner.disconnect()
+      forgetNodeReads(address)
       setAddress(null)
       setNotice('joyid disconnected')
       setNoticeTone('warning')

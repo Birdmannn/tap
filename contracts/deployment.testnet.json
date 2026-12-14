@@ -1,0 +1,8 @@
+{
+  "network": "testnet",
+  "codeHash": "0x647c26d15d6f8a162af7a5a138bfe4f10c5d1d83512f29dde100bcbd5a8c3d73",
+  "outPoint": {
+    "txHash": "0x010b668cd2eee637de7e5364b91cc93b387a0ff6d681e2148868afaad3e886bd",
+    "index": 0
+  }
+}

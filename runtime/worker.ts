@@ -1,10 +1,12 @@
 import { ccc } from '@ckb-ccc/core'
-import { buildReserveTransition, chainMedianTime, decodeReserve, reserveClock, verifyReserveDeployment } from '../src/enforcedTreasury.ts'
+import { buildReserveTransition, chainMedianTime, decodeReserve, reserveClock, transitionReserve, verifyReserveDeployment } from '../src/enforcedTreasury.ts'
 import type { ReserveCommand, ReserveDeployment } from '../src/enforcedTreasury.ts'
 import { FiberClient } from './fiber.ts'
 import { PaymentLedger } from './ledger.ts'
 import { verifyReleasedSalary } from './releases.ts'
 import { TreasuryDeposits } from './treasuryDeposits.ts'
+import { SalaryAdvances } from './advanceService.ts'
+import {nodePublicKey} from '../src/treasuryRecipient.ts'
 
 export async function verifyNode(client: ccc.Client, fiber: FiberClient) {
   const info = await fiber.call<{ chain_hash?: string; channel_count?: string }>('node_info')
@@ -16,7 +18,9 @@ export async function verifyNode(client: ccc.Client, fiber: FiberClient) {
 export class ReleaseWorker {
   constructor(readonly signer: ccc.Signer, readonly deployment: ReserveDeployment, readonly fiber: FiberClient, readonly ledger: PaymentLedger) {
     ledger.db.exec(`CREATE TABLE IF NOT EXISTS chain_jobs(hash TEXT PRIMARY KEY, treasury TEXT NOT NULL, state_ref TEXT NOT NULL, raw TEXT NOT NULL, claim_amount TEXT NOT NULL, status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS node_balance_checks(public_key TEXT NOT NULL,owner TEXT NOT NULL,checked_at INTEGER NOT NULL,PRIMARY KEY(public_key,owner));
       CREATE UNIQUE INDEX IF NOT EXISTS one_active_state ON chain_jobs(treasury) WHERE status NOT IN ('done','rejected');`)
+    if(!ledger.db.prepare('PRAGMA table_info(chain_jobs)').all().some(column=>column.name==='operator_contribution'))ledger.db.exec("ALTER TABLE chain_jobs ADD COLUMN operator_contribution TEXT NOT NULL DEFAULT '0'")
   }
   async once() {
     const client = this.signer.client
@@ -24,8 +28,6 @@ export class ReleaseWorker {
     const { funding } = await verifyNode(client, this.fiber)
     const feeLock = (await this.signer.getRecommendedAddressObj()).script
     if (feeLock.eq(funding)) throw new Error('Use a separate operator fee wallet; salary must not pay CKB maintenance fees.')
-    for (const payment of this.ledger.db.prepare("SELECT hash FROM payments WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatch(this.fiber, payment.hash as string)
-    for (const job of this.ledger.db.prepare("SELECT id FROM salary_deliveries WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatchSalary(this.fiber, job.id as string)
     const pending = this.ledger.db.prepare("SELECT * FROM chain_jobs WHERE status NOT IN ('done','rejected')").all()
     for (const job of pending) {
       const response = await client.getTransactionNoCache(job.hash as ccc.Hex)
@@ -36,16 +38,22 @@ export class ReleaseWorker {
       if (BigInt(job.claim_amount as string) > 0n) this.ledger.credit(await verifyReleasedSalary(client, this.deployment, job.hash as ccc.Hex, funding))
       this.ledger.db.prepare("UPDATE chain_jobs SET status='done' WHERE hash=?").run(job.hash)
     }
-    // Policy and release were stored atomically. A restart between receipt
-    // crediting and scheduling cannot turn an automatic payout into free funds.
-    const deliveries = this.ledger.db.prepare("SELECT r.id,p.public_key FROM releases r JOIN release_recipients p ON p.receipt=r.id LEFT JOIN salary_deliveries d ON d.id=r.id WHERE p.public_key<>'' AND d.id IS NULL").all()
-    for (const delivery of deliveries) {
-      try { this.ledger.reserveSalary(delivery.id as string, delivery.public_key as string) }
-      catch (error) {
-        if (error instanceof Error && /uncertain|No released salary/.test(error.message)) continue
-        throw error
-      }
-      await this.ledger.dispatchSalary(this.fiber, delivery.id as string)
+    const advances=new SalaryAdvances(client,this.deployment,this.fiber,this.ledger)
+    for(const entry of this.ledger.db.prepare('SELECT treasury FROM registered').all()) {
+      try{await advances.refresh(entry.treasury as string)}catch(error){console.error(`Salary ${entry.treasury}: ${error instanceof Error?error.message:'verification unavailable'}`)}
+    }
+    for (const payment of this.ledger.db.prepare("SELECT hash FROM payments WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatch(this.fiber, payment.hash as string)
+    for (const job of this.ledger.db.prepare("SELECT id FROM salary_deliveries WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatchSalary(this.fiber, job.id as string)
+    for(const account of this.ledger.db.prepare("SELECT treasury,owner,public_key FROM earning_accounts WHERE frozen=0 AND public_key<>''").all()) {
+      try {
+        if(!this.ledger.db.prepare('SELECT 1 FROM node_balance_checks WHERE public_key=? AND owner=?').get(account.public_key,account.owner))continue
+        const {channels}=await this.fiber.call<{channels:{pubkey:string;state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean}[]}>('list_channels',{})
+        if(!channels.some(c=>nodePublicKey(c.pubkey)===account.public_key&&c.state.state_name==='ChannelReady'&&c.enabled&&!c.funding_udt_type_script&&!(c.is_one_way&&c.is_acceptor)))continue
+        const amount=this.ledger.balance(account.treasury as string,account.owner as string)
+        if(amount<=0n||await this.fiber.outboundCKB()<amount+amount/1000n)continue
+        const job=this.ledger.reserveEarnedSalary(account.treasury as string,account.owner as string)
+        await this.ledger.dispatchSalary(this.fiber,job.id as string)
+      }catch(error){if(error instanceof Error && /uncertain|No earned salary|liquidity limit|Refresh the verified|retry is waiting/.test(error.message))continue;throw error}
     }
     const deposits = new TreasuryDeposits(this.signer, this.deployment, this.fiber, this.ledger)
     await deposits.once(!this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get())
@@ -61,19 +69,21 @@ export class ReleaseWorker {
       if (state.beneficiary !== funding.hash()) continue
       let command: ReserveCommand | undefined
       const clock = reserveClock(state), minimum = BigInt(ccc.CellOutput.from({ lock: funding, capacity: 0n }).occupiedSize) * 100_000_000n
-      // Accrue before top-ups so a new balance cannot reprice historical salary.
-      if (state.flow.balance > 0n && clock && clock.through + clock.interval <= now) command = { kind: 'accrue', steps: 4096 }
-      else if (state.flow.credit >= minimum) command = { kind: 'claim', amount: state.flow.credit }
-      else {
-        for await (const deposit of client.findCellsOnChain({ script: cell.cellOutput.lock, scriptType: 'lock', scriptSearchMode: 'exact', withData: true })) {
-          if (!deposit.cellOutput.type && deposit.outputData === '0x') { command = { kind: 'deposit', cell: deposit, confirmedAt: 0n }; break }
-        }
+      let deposit:ccc.Cell|undefined
+      for await(const candidate of client.findCellsOnChain({script:cell.cellOutput.lock,scriptType:'lock',scriptSearchMode:'exact',withData:true}))if(!candidate.cellOutput.type&&candidate.outputData==='0x'){deposit=candidate;break}
+      // Normal salary can be advanced without an on-chain write every interval.
+      // Settle earlier accrual before top-ups, and always settle a final remainder.
+      if(state.flow.balance>0n && clock && clock.through+clock.interval<=now){
+        const projected=transitionReserve(state,{kind:'accrue',steps:4096},now)
+        if(!state.flow.funded||deposit||projected.flow.credit>=minimum||projected.flow.balance===0n)command={kind:'accrue',steps:4096}
       }
+      if(!command && state.flow.credit>0n && (state.flow.credit>=minimum||state.flow.balance===0n))command={kind:'claim',amount:state.flow.credit}
+      if(!command && deposit)command={kind:'deposit',cell:deposit,confirmedAt:0n}
       if (!command) continue
-      let prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment)
-      if (command.kind === 'accrue' && prepared.after.flow.credit >= minimum) {
+      let prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment,{fundMinimum:true})
+      if (command.kind === 'accrue' && prepared.after.flow.credit>0n && (prepared.after.flow.credit >= minimum||prepared.after.flow.balance===0n)) {
         command = { ...command, claim: prepared.after.flow.credit }
-        prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment)
+        prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment,{fundMinimum:true})
       }
       const expectedHash = prepared.transaction.hash()
       const signed = await this.signer.signTransaction(prepared.transaction), hash = signed.hash()
@@ -84,7 +94,8 @@ export class ReleaseWorker {
         // The same operator wallet backs deposits and pays maintenance fees.
         // Serialize its signed jobs across workers to avoid input collisions.
         if (deposits.active() || this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get()) { this.ledger.db.exec('ROLLBACK'); return }
-        this.ledger.db.prepare("INSERT INTO chain_jobs VALUES(?,?,?,?,?,'submitting')").run(hash, treasury, `${cell.outPoint.txHash}:${cell.outPoint.index}`, signed.stringify(), String(amount))
+        const contribution=amount>0n&&amount<minimum?minimum-amount:0n
+        this.ledger.db.prepare("INSERT INTO chain_jobs(hash,treasury,state_ref,raw,claim_amount,status,operator_contribution) VALUES(?,?,?,?,?,'submitting',?)").run(hash, treasury, `${cell.outPoint.txHash}:${cell.outPoint.index}`, signed.stringify(), String(amount),String(contribution))
         this.ledger.db.exec('COMMIT')
       } catch (error) { this.ledger.db.exec('ROLLBACK'); throw error }
       // Persist before submitting. A lost response freezes this state until its

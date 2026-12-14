@@ -79,8 +79,7 @@ function WaitExample({ deposit, rate }: { deposit: string; rate: string }) {
   return <p className="flow-help flow-wait-note">{example && <>For example, with {example.balance} CKB still below your minimum, the first fallback minute would release {example.payment} CKB. </>}Each minute uses the remaining balance, with a floor of 0.00000001 CKB (one shannon) so rounding cannot trap the last funds. Adding funds does not restart the wait. The normal plan takes over once the funding minimum is reached; any chosen start time is still respected. There is no refund option.</p>
 }
 
-export default function TreasurySetupForm({ busy, blocked, review, onPrepare, onCancel, onError, storageMode = 'chain' }: {
-  storageMode?: 'browser' | 'chain'
+export default function TreasurySetupForm({ busy, blocked, review, onPrepare, onCancel, onError }: {
   busy: boolean; blocked: boolean; review: ReactNode; onPrepare: (plan: FundingPlan) => void; onCancel: () => void; onError: (message: string) => void
 }) {
   const [name, setName] = useState('')
@@ -97,8 +96,6 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
   const [savingsMode, setSavingsMode] = useState<SavingsPolicy['mode']>('capped')
   const [curve, setCurve] = useState<SavingsPolicy['curve']>('linear')
   const [minimum, setMinimum] = useState('')
-  const [destruction, setDestruction] = useState('never')
-  const [ends, setEnds] = useState('')
   const [recipientMode, setRecipientMode] = useState<'tap' | 'node'>('tap')
   const [recipientKey, setRecipientKey] = useState('')
 
@@ -107,12 +104,10 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
     try {
       const startAt = startMode === 'time' ? Math.floor(new Date(starts).getTime() / 1000) : 0
       if (startMode === 'time' && (!Number.isSafeInteger(startAt) || startAt <= Math.floor(Date.now() / 1000))) throw new Error('Choose a future start time.')
-      const destroyAt = destruction === 'never' ? null : Math.floor(new Date(ends).getTime() / 1000)
-      if (destroyAt !== null && (!Number.isSafeInteger(destroyAt) || destroyAt <= Math.floor(Date.now() / 1000))) throw new Error('Choose a future destruction date, or select never.')
       onPrepare({
         name, initialDeposit: parseAmount(deposit).toString(), payment: parseAmount(payment).toString(),
         interval: frequency === 'custom' ? Number(customInterval) : intervals[frequency as keyof typeof intervals],
-        startMode, startAt, destroyAt,
+        startMode, startAt, destroyAt: null,
         wait: { seconds: Number(waitDuration) * waitUnits[waitUnit], rate: parseWaitRate(waitRate) },
         savings: savings ? { mode: savingsMode, curve, minimum: parseAmount(minimum).toString() } : null,
         recipient: validateRecipient(recipientMode === 'tap' ? { mode: 'tap' } : { mode: 'node', publicKey: recipientKey }),
@@ -122,11 +117,11 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
 
   if (review) return review
   return <form className="treasury-form treasury-flow-form" aria-label="New treasury" onSubmit={submit}>
-    <p className="flow-intro">A little now. A little later.<span>Set the rhythm your income will follow. {storageMode === 'browser' ? 'Your plan will be saved in this browser.' : 'Your plan is public on CKB testnet.'}</span></p>
+    <p className="flow-intro">A little now. A little later.<span>Set the rhythm your income will follow. Your plan is recorded publicly on CKB testnet after JoyID approval.</span></p>
     <section className="flow-section" aria-labelledby="flow-funding-title">
       <span className="flow-section-number" aria-hidden="true">01</span>
       <div className="flow-section-body"><h3 id="flow-funding-title">give it a beginning.</h3>
-        <Field id="treasury-name" label="Treasury name" help={storageMode === 'browser' ? 'A name to help you recognise this treasury in your saved list.' : 'A name to help you recognise this treasury. Anyone can read it, so leave out private details.'}>
+        <Field id="treasury-name" label="Treasury name" help="A name to help you recognise this treasury. Anyone can read it, so leave out private details.">
           <input id="treasury-name" aria-describedby="treasury-name-help" autoComplete="off" maxLength={64} required value={name} onChange={event => setName(event.target.value)} placeholder="My next chapter" disabled={busy} />
         </Field>
         <Field id="treasury-deposit" label="Initial deposit minimum (CKB)" help="Regular payments wait until confirmed funds reach this balance. If it stays below this minimum, the wait option below provides tiny fallback payments. Once the normal plan starts, going below the minimum will not stop it. Setup storage and fees do not count.">
@@ -197,31 +192,28 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
     <section className="flow-section" aria-labelledby="flow-lifetime-title">
       <span className="flow-section-number" aria-hidden="true">04</span>
       <div className="flow-section-body"><h3 id="flow-lifetime-title">give it time.</h3>
-        <Field id="treasury-lifespan" label="Treasury lifespan" help="Choose never to keep destruction unavailable in Tap, or set the earliest date it may be allowed. This does not set a salary end date. Created treasuries are view-only.">
-          <div className="flow-select"><select id="treasury-lifespan" aria-describedby="treasury-lifespan-help" value={destruction} onChange={event => setDestruction(event.target.value)} disabled={busy}>
-            <option value="never">Never destroy</option><option value="date">Set a destruction date</option>
+        <Field id="treasury-lifespan" label="Treasury lifespan" help="This treasury cannot be destroyed. Only earned salary can leave the reserve; setup storage remains locked. Finite lifespans are not supported by the deployed contract.">
+          <div className="flow-select"><select id="treasury-lifespan" aria-describedby="treasury-lifespan-help" value="never" disabled>
+            <option value="never">Never destroy</option>
           </select><ChevronDown size={16} strokeWidth={2.5} aria-hidden="true" /></div>
         </Field>
-        {destruction === 'date' && <Field id="treasury-destroy-at" label="Earliest destruction date" help="Choose a future date after your planned start. Destruction itself is not enabled yet, and this date will be recorded with your plan.">
-          <input id="treasury-destroy-at" aria-describedby="treasury-destroy-at-help" type="datetime-local" required value={ends} onChange={event => setEnds(event.target.value)} disabled={busy} />
-        </Field>}
       </div>
     </section>
     <section className="flow-section" aria-labelledby="flow-recipient-title">
       <span className="flow-section-number" aria-hidden="true">05</span>
       <div className="flow-section-body"><h3 id="flow-recipient-title">choose where it flows.</h3>
         <Choices title="Recipient options" help="Choose where released salary goes. Your unreleased funds stay in the treasury. This choice is saved with your plan." name="treasury-recipient" value={recipientMode} disabled={busy} onChange={setRecipientMode} options={[
-          { value: 'node', label: 'I have a node', help: 'Send released salary to your Fiber node automatically. Your node needs a working route and receiving liquidity. Up to 0.1% of each available balance is reserved for routing; only the actual fee is charged.' },
+          { value: 'node', label: 'I have a node', help: 'Send released salary to your Fiber node automatically. Tap connects to your node and opens a private channel in the background, or reuses a ready one. Your treasury is ready after channel acceptance, confirmation and an approved successful balance read. Tap advances earned payments from its channel liquidity and covers routing fees up to 0.1%, including your final smaller payment. Delivery needs an available route and sufficient operator liquidity.' },
           { value: 'tap', label: "I don't have a node", help: 'Use Tap’s shared Fiber node. Tap holds released funds and tracks your spendable balance separately from your treasury deposits. No separate node is created.' },
         ]} />
-        {recipientMode === 'node' && <Field id="treasury-node-public-key" label="Fiber node public key" help="Paste the full compressed public key from your node, beginning with 02 or 03, optionally prefixed with 0x. This is not a CKB wallet address. Double-check the destination before saving; a valid key alone does not prove the node is online or belongs to you.">
+        {recipientMode === 'node' && <Field id="treasury-node-public-key" label="Fiber node public key" help="Paste the full compressed public key from your node, beginning with 02 or 03, optionally prefixed with 0x. This is not a CKB wallet address. Double-check the destination before saving. Your node must be discoverable and accept Tap’s channel request. Reading its full balance also needs an authorized node connection.">
           <input id="treasury-node-public-key" aria-describedby="treasury-node-public-key-help" type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} required value={recipientKey} onChange={event => setRecipientKey(event.target.value)} placeholder="0x02…" disabled={busy} />
         </Field>}
-        <p className="flow-help">Treasuries support an on-chain deposit address and a Fiber invoice issued by Tap for that treasury. A Fiber deposit waits for on-chain funding before it counts toward the treasury minimum. Deposits are not immediately spendable salary.{storageMode === 'browser' && ' Browser-saved plans cannot receive funds yet.'}</p>
+        <p className="flow-help">Treasuries support an on-chain deposit address and a Fiber invoice issued by Tap for that treasury. A Fiber deposit waits for on-chain funding before it counts toward the treasury minimum. Deposits are not immediately spendable salary.</p>
       </div>
     </section>
     <div className="treasury-actions flow-form-actions">
-      <div><button className="header-mark header-icon form-action-icon flow-review-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">{storageMode === 'browser' ? 'Check your plan before saving it in this browser.' : 'Check your plan, storage cost and fee before approving anything in JoyID.'}</p></div>
+      <div><button className="header-mark header-icon form-action-icon flow-review-icon" disabled={busy || blocked} type="submit" aria-label={busy ? 'Preparing review…' : 'Review setup'} title={busy ? 'preparing review…' : 'review setup'} aria-describedby="flow-review-help">{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Check strokeWidth={2.5} aria-hidden="true" />}</button><p id="flow-review-help" className="flow-help">Check your plan, storage cost and fee before approving anything in JoyID.</p></div>
       <div><button className="header-mark header-icon form-action-icon flow-cancel-icon" type="button" aria-label="Cancel" title="cancel" disabled={busy} onClick={onCancel} aria-describedby="flow-cancel-help"><X strokeWidth={2.5} aria-hidden="true" /></button><p id="flow-cancel-help" className="flow-help">Close setup. If you made changes, you can return to them or quit.</p></div>
     </div>
   </form>

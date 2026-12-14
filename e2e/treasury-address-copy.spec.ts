@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import type { Locator } from '@playwright/test'
+import {openTreasury} from './helpers/treasury'
 
 async function expectTailFits(address: Locator, full: string) {
   await expect(address.locator('.treasury-address-tail')).toHaveText(full.slice(-6))
@@ -13,13 +14,7 @@ async function expectTailFits(address: Locator, full: string) {
 test.beforeEach(async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.route('https://fonts.googleapis.com/**', route => route.abort())
-  await page.goto('/e2e/fixtures/treasury.html?storage=browser&page=%2Fwallet%2Fsetup', { waitUntil: 'domcontentloaded' })
-  await page.getByLabel('Treasury name', { exact: true }).fill('Copy test')
-  await page.getByLabel('Initial deposit minimum (CKB)', { exact: true }).fill('1000')
-  await page.getByLabel('Starting payment (CKB)', { exact: true }).fill('10')
-  await page.getByRole('button', { name: 'Review setup', exact: true }).click()
-  await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-  await expect(page.locator('.wallet-treasury-grid')).toHaveCount(1)
+  await openTreasury(page, 'Copy test')
   await page.mouse.click(2, 300)
   await expect(page.locator('main')).not.toHaveAttribute('inert')
 })
@@ -30,6 +25,10 @@ for (const width of [1440, 390, 320]) {
     const cell = page.locator('.wallet-treasury-address-row')
     const address = cell.locator('.wallet-treasury-address')
     const full = (await address.getAttribute('aria-label'))!
+    // Match loaded font styles whose non-default variants prevent the browser
+    // from serializing a font shorthand. Measurement must use longhands.
+    await page.addStyleTag({ content: '.wallet-treasury-address { font-family: Arial, sans-serif !important; font-variant-numeric: tabular-nums; font-variant-ligatures: none; }' })
+    await expect.poll(() => address.evaluate(el => getComputedStyle(el).font)).toBe('')
     await expect.poll(async () => {
       const display = (await address.textContent())!
       const [prefix, suffix] = display.split('...')

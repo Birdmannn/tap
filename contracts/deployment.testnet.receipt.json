@@ -1,0 +1,16 @@
+{
+  "protocol": "TAPRES02",
+  "network": "testnet",
+  "codeHash": "0x647c26d15d6f8a162af7a5a138bfe4f10c5d1d83512f29dde100bcbd5a8c3d73",
+  "outPoint": {
+    "txHash": "0x010b668cd2eee637de7e5364b91cc93b387a0ff6d681e2148868afaad3e886bd",
+    "index": 0
+  },
+  "blockHash": "0x72043055e80738f781761b24fd3c73764948ed80767bf9ed23b4ecdefc7a802b",
+  "blockNumber": "23379551",
+  "confirmationsAtVerification": 15,
+  "binaryBytes": 54160,
+  "codeCapacityCKB": "54221",
+  "feeCKB": "0.0054624",
+  "feeWallet": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdwqyeytw89frh3dv2ls5egudthcpt4vgs4kazam"
+}

@@ -4,8 +4,11 @@ import { ccc } from '@ckb-ccc/core'
 import { assertReviewedTransaction, decodePlan, encodePlan, formatAmount, isStateCell, loadTreasuries, parseAmount, prepareReturn, prepareTreasury, treasuryLock, validateCreationPlan, validatePlan, verifyProxyDeployment } from './treasury'
 import type { TreasuryPlan } from './treasury'
 import { readPending, writePending } from './treasuryPending'
+import { decodeReserve } from './enforcedTreasury'
+import { enforcedConfig } from './enforcedConfig'
 
 const plan: TreasuryPlan = { name: 'Contract payment', budget: '1000000000000', daily: '123456789', interval: 1, startAt: 0, destroyAt: null }
+const fundingPlan = { name: 'Contract payment', initialDeposit: '1000000000000', payment: '123456789', interval: 1, startMode: 'cap' as const, startAt: 0, destroyAt: null, savings: null, wait: {seconds: 2592000, rate: '100'} }
 const hash = (byte: string) => `0x${byte.repeat(32)}` as ccc.Hex
 
 class TestSigner extends ccc.Signer {
@@ -50,9 +53,10 @@ async function fixture(byte = '11') {
       yield cell
     }
   }
+  client.getCellDeps = async (...infos) => infos.flat().map(info => ccc.CellDepInfo.from(info).cellDep)
   client.findCells = find
   client.findCellsOnChain = find
-  return { client, owner, signer, cells, funding, code }
+  return { client, owner, signer, cells, funding, code, enforcement: {deployment: { network: 'testnet' as const, codeHash: ccc.hashCkb(binary), outPoint: code.outPoint }, beneficiary: owner.toString()} }
 }
 
 test('CKB decimal amounts stay exact through the complete uint64 range', () => {
@@ -94,13 +98,14 @@ test('destruction policy round-trips never and finite dates, with conservative l
   assert.equal(decodePlan(ccc.hexFrom(new TextEncoder().encode(JSON.stringify(legacy))), hash('22')), undefined)
 })
 
-test('treasury setup creates a real TYPE_ID state and spends only storage plus fee', async () => {
-  const { signer, owner, client, funding } = await fixture()
-  const review = await prepareTreasury(signer, plan)
+test('treasury setup creates the enforced reserve and spends only storage plus fee', async () => {
+  const { signer, owner, client, funding, enforcement } = await fixture()
+  const review = await prepareTreasury(signer, fundingPlan, enforcement)
   assert.equal(review.id, ccc.hashTypeId(review.transaction.inputs[0], 0))
   assert.equal(review.owner, owner.toString())
-  assert.equal(review.transaction.outputs[0].type!.args, review.id)
-  assert.deepEqual(decodePlan(review.transaction.outputsData[0], owner.script.hash()), plan)
+  assert.equal(review.transaction.outputs[0].type!.args, `${owner.script.hash()}${review.id.slice(2)}`)
+  assert.deepEqual(decodeReserve(review.transaction.outputsData[0]).plan, {...fundingPlan,recipient:{mode:'tap'}})
+  assert.equal(review.enforced?.beneficiary, owner.toString())
   assert.equal(review.transaction.outputs[0].capacity, review.storage)
   assert.equal(review.transaction.getOutputsCapacity() + review.fee, funding.cellOutput.capacity)
   assert(review.storage < BigInt(plan.budget))
@@ -111,27 +116,27 @@ test('treasury setup creates a real TYPE_ID state and spends only storage plus f
 test('each creation has a different address, bound to its unique state type', async () => {
   const first = await fixture('11')
   const second = await fixture('33')
-  const a = await prepareTreasury(first.signer, plan)
-  const b = await prepareTreasury(second.signer, plan)
-  const lockA = await treasuryLock(first.client, a.transaction.outputs[0].type!)
-  const lockB = await treasuryLock(second.client, b.transaction.outputs[0].type!)
+  const a = await prepareTreasury(first.signer, fundingPlan, first.enforcement)
+  const b = await prepareTreasury(second.signer, fundingPlan, second.enforcement)
+  const lockA = a.transaction.outputs[0].lock
+  const lockB = b.transaction.outputs[0].lock
   assert.notEqual(a.id, b.id)
   assert.notEqual(ccc.Address.fromScript(lockA, first.client).toString(), ccc.Address.fromScript(lockB, second.client).toString())
   assert.equal(lockA.args, a.transaction.outputs[0].type!.hash())
 })
 
 test('wrong or unavailable deployment fails before a treasury can be created', async () => {
-  const { client, signer, code } = await fixture()
+  const { client, signer, code, enforcement } = await fixture()
   code.outputData = '0x00'
-  await assert.rejects(prepareTreasury(signer, plan), /could not be verified/)
+  await assert.rejects(prepareTreasury(signer, fundingPlan, enforcement), /code cell.*missing|code hash|verified|does not match/i)
   client.getCellLiveNoCache = async () => undefined
   await assert.rejects(verifyProxyDeployment(client), /could not be verified/)
 })
 
 test('mainnet setup and insufficient capacity fail instead of creating pretend treasuries', async () => {
-  const { signer, funding } = await fixture()
+  const { signer, funding, enforcement } = await fixture()
   funding.cellOutput.capacity = parseAmount('1')
-  await assert.rejects(prepareTreasury(signer, plan))
+  await assert.rejects(prepareTreasury(signer, fundingPlan, enforcement))
   const mainnet = new ccc.ClientPublicMainnet({ url: 'http://127.0.0.1:1', fallbacks: [] })
   const address = await ccc.Address.fromKnownScript(mainnet, ccc.KnownScript.JoyId, `0x0000${'22'.repeat(20)}`)
   await assert.rejects(prepareTreasury(new TestSigner(mainnet, address), plan), /testnet/)
@@ -139,8 +144,8 @@ test('mainnet setup and insufficient capacity fail instead of creating pretend t
 
 test('confirmed discovery and fund return preserve the state and exclude token cells', async () => {
   const { signer, client, cells, owner } = await fixture()
-  const review = await prepareTreasury(signer, plan)
-  const state = ccc.Cell.from({ outPoint: { txHash: review.hash, index: 0 }, cellOutput: review.transaction.outputs[0], outputData: review.transaction.outputsData[0] })
+  const type = await ccc.Script.fromKnownScript(client, ccc.KnownScript.TypeId, hash('66'))
+  const state = ccc.Cell.from({ outPoint: {txHash:hash('88'),index:0},cellOutput:{lock:owner.script,type,capacity:parseAmount('1000')},outputData:encodePlan(plan,owner.script.hash()) })
   const lock = await treasuryLock(client, state.cellOutput.type!)
   const deposit = ccc.Cell.from({ outPoint: { txHash: hash('44'), index: 0 }, cellOutput: { lock, capacity: parseAmount('150') }, outputData: '0x' })
   const token = ccc.Cell.from({ outPoint: { txHash: hash('55'), index: 0 }, cellOutput: { lock, type: state.cellOutput.type!, capacity: parseAmount('150') }, outputData: '0x01000000000000000000000000000000' })
@@ -162,8 +167,8 @@ test('confirmed discovery and fund return preserve the state and exclude token c
 })
 
 test('signed response must preserve the reviewed transaction and include an approval', async () => {
-  const { signer } = await fixture()
-  const review = await prepareTreasury(signer, plan)
+  const { signer, enforcement } = await fixture()
+  const review = await prepareTreasury(signer, fundingPlan, enforcement)
   const signed = review.transaction.clone()
   assert.throws(() => assertReviewedTransaction(review, signed), /approve/)
   signed.setWitnessArgs(0, { lock: `0x${'11'.repeat(100)}` })
@@ -173,15 +178,22 @@ test('signed response must preserve the reviewed transaction and include an appr
 })
 
 test('pending recovery is wallet scoped and rejects altered signed transaction records', async () => {
-  const { signer, client, owner } = await fixture()
-  const review = await prepareTreasury(signer, plan)
+  const { signer, client, owner, enforcement } = await fixture()
+  const review = await prepareTreasury(signer, fundingPlan, enforcement)
   review.transaction.setWitnessArgs(0, { lock: `0x${'11'.repeat(100)}` })
   const storage = new Map<string, string>()
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { get length() { return storage.size }, key: (index: number) => [...storage.keys()][index] ?? null, getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) } })
   const record = { owner: owner.toString(), hash: review.hash, id: review.id, action: 'create' as const, transaction: review.transaction.stringify() }
   writePending(record.owner, client, [record])
-  assert.deepEqual(readPending(record.owner, client), [record])
-  assert.deepEqual(readPending('another wallet', client), [])
+  assert.deepEqual(readPending(record.owner, client, enforcement), [record])
+  assert.deepEqual(readPending('another wallet', client, enforcement), [])
   writePending(record.owner, client, [{ ...record, hash: hash('77') }])
-  assert.throws(() => readPending(record.owner, client), /cannot be read/)
+  assert.throws(() => readPending(record.owner, client, enforcement), /cannot be read/)
+})
+
+test('missing deployment cannot silently fall back to an owner-controlled creation', async () => {
+  const {signer}=await fixture()
+  assert.equal(enforcedConfig({}), undefined)
+  assert.throws(()=>enforcedConfig({VITE_TAP_RESERVE_CODE_HASH:hash('11')}),/complete verified/)
+  await assert.rejects(prepareTreasury(signer, fundingPlan),/verified salary contract/)
 })

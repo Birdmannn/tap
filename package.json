@@ -20,24 +20,32 @@
     "fiber:prepare": "node scripts/fiber-local.mjs prepare",
     "fiber:start": "node scripts/fiber-local.mjs start",
     "fiber:status": "node scripts/fiber-local.mjs status",
+    "fiber:recipient:start": "node scripts/fiber-recipient.mjs start",
+    "fiber:recipient:status": "node scripts/fiber-recipient.mjs status",
+    "fiber:recipient:stop": "node scripts/fiber-recipient.mjs stop",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@nervosnetwork/ckb-sdk-utils": "^0.109.5",
-    "lucide-react": "^1.89.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
     "@ckb-ccc/core": "1.23.0",
     "@ckb-ccc/joy-id": "1.2.0",
-    "@joyid/common": "0.2.2"
+    "@joyid/common": "0.2.2",
+    "@nervosnetwork/ckb-sdk-utils": "^0.109.5",
+    "lucide-react": "^1.89.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.6",
+    "@types/pngjs": "^6.0.5",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "jsqr": "^1.4.0",
     "oxlint": "^1.94.0",
+    "pngjs": "^7.0.0",
     "tsx": "^4.23.15",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"

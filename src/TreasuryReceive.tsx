@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, Copy, FileText, LoaderCircle } from 'lucide-react'
-import type { BrowserTreasury } from './browserTreasuries'
+import { ArrowLeft, FileText, LoaderCircle, RotateCcw } from 'lucide-react'
+import InvoicePreview from './InvoicePreview'
 import type { TreasuryAccount } from './treasury'
 import type { Wallet } from './wallet'
 import { formatAmount, parseAmount } from './treasury'
 import { nodePublicKey } from './treasuryRecipient'
-import { createDepositInvoice, depositInvoiceStatus, receiveInfo } from './depositApi'
+import { cancelDepositInvoice, createDepositInvoice, depositInvoiceStatus, receiveInfo } from './depositApi'
 import type { DepositInvoice, FiberReceiveInfo } from './depositApi'
 
-export default function TreasuryReceive({ treasury, preview, notify, onClose }: { treasury: BrowserTreasury | TreasuryAccount; preview: boolean; notify: Wallet['notify']; onClose: () => void }) {
+export default function TreasuryReceive({ treasury, notify, onClose }: { treasury: TreasuryAccount; notify: Wallet['notify']; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null), controller = useRef<AbortController | null>(null), latestNotify = useRef(notify)
-  const [info,setInfo] = useState<FiberReceiveInfo | null>(null), [problem,setProblem] = useState(''), [amount,setAmount] = useState(''), [busy,setBusy] = useState(false), [invoice,setInvoice] = useState<DepositInvoice | null>(null), [copied,setCopied] = useState(false)
-  const enforced = !preview && 'reserve' in treasury && Boolean(treasury.reserve)
-  const typeHash = 'state' in treasury ? treasury.state.cellOutput.type?.hash() : undefined
+  const [info,setInfo] = useState<FiberReceiveInfo | null>(null), [problem,setProblem] = useState(''), [amount,setAmount] = useState(''), [busy,setBusy] = useState(false), [invoice,setInvoice] = useState<DepositInvoice | null>(null)
+  const enforced = Boolean(treasury.reserve)
+  const typeHash = treasury.state.cellOutput.type?.hash()
   useLayoutEffect(() => {
     latestNotify.current = notify
   },[notify])
@@ -55,7 +55,6 @@ export default function TreasuryReceive({ treasury, preview, notify, onClose }: 
     } catch { /* No saved request to resume. */ }
     return()=>abort.abort()
   },[enforced,typeHash])
-  useEffect(() => { if (!copied) return; const timer=setTimeout(()=>setCopied(false),2000);return()=>clearTimeout(timer) },[copied])
   async function generate() {
     if (busy || !enforced || !typeHash || !info?.depositsEnabled) return
     try {
@@ -67,9 +66,27 @@ export default function TreasuryReceive({ treasury, preview, notify, onClose }: 
       setBusy(true); controller.current=new AbortController()
       const result=await createDepositInvoice(typeHash,saved.id,value,controller.current.signal)
       if (result.id!==saved.id || result.amount!==value || result.asset!=='ckb' || !result.invoice.startsWith('fibt1')) throw new Error('The service returned an unexpected deposit invoice.')
-      setCopied(false); setInvoice(result); latestNotify.current('fiber invoice generated')
+      setInvoice(result); latestNotify.current('fiber invoice generated')
     } catch(error) { if (!controller.current?.signal.aborted) latestNotify.current(error instanceof Error ? error.message : 'Invoice generation failed. Retry the same request.','error') }
     finally { if (!controller.current?.signal.aborted) setBusy(false) }
+  }
+  async function resetInvoice() {
+    if (busy || !invoice || !typeHash) return
+    const previous = invoice
+    controller.current = new AbortController()
+    setBusy(true)
+    try {
+      if (!['funded','cancelled'].includes(previous.status)) {
+        const result = await cancelDepositInvoice(previous.id, controller.current.signal)
+        if (result.id !== previous.id || result.invoice !== previous.invoice || result.amount !== previous.amount || result.asset !== previous.asset || result.status !== 'cancelled') throw new Error('Invoice cancellation was not confirmed. Retry reset.')
+      }
+      sessionStorage.removeItem(`tap.deposit.request.v1:${typeHash}`)
+      setInvoice(null)
+      latestNotify.current('invoice reset')
+      requestAnimationFrame(()=>panel.current?.querySelector<HTMLInputElement>('#receive-amount')?.focus({preventScroll:true}))
+    } catch (error) {
+      if (!controller.current.signal.aborted) latestNotify.current(error instanceof Error ? error.message : 'Invoice reset failed. Retry reset.', 'error')
+    } finally { if (!controller.current.signal.aborted) setBusy(false) }
   }
   const status = invoice?.status === 'cancelled' ? 'invoice cancelled or expired. you can generate another invoice.' : invoice?.status === 'funded' ? 'deposit confirmed on-chain; the treasury will apply its schedule.' : invoice && ['paid','submitting','funding','unknown'].includes(invoice.status) ? 'payment received; waiting for treasury funding confirmation.' : 'waiting for payment.'
   return <section ref={panel} className="treasury-panel treasury-config-panel treasury-receive-panel" aria-label={`Fiber receive for ${treasury.plan.name}`}>
@@ -82,10 +99,10 @@ export default function TreasuryReceive({ treasury, preview, notify, onClose }: 
           <div className="flow-field"><label htmlFor="receive-amount">Amount</label><p className="flow-help">How much to deposit, in the selected token. The invoice must cover the treasury’s minimum on-chain output.</p><input id="receive-amount" inputMode="decimal" autoComplete="off" required value={amount} placeholder="100" onChange={event=>{if (/^\d*(?:\.\d{0,8})?$/.test(event.target.value)) setAmount(event.target.value)}} disabled={busy || Boolean(invoice && !['cancelled','funded'].includes(invoice.status))} /></div>
           <div className="flow-field flow-select"><label htmlFor="receive-token">Token</label><p className="flow-help">CKB on testnet is currently supported. Other tokens require matching treasury and channel support.</p><select id="receive-token" value="ckb" onChange={()=>{}} disabled={busy || Boolean(invoice && !['cancelled','funded'].includes(invoice.status))}><option value="ckb">CKB · testnet</option></select></div>
         </div>
-        {preview ? <p className="flow-help receive-availability">This treasury is saved in your browser only. It cannot receive funds yet.</p> : !enforced ? <p className="flow-help receive-availability">Fiber deposits require a confirmed salary treasury.</p> : (!info?.depositsEnabled || problem) && <p className="flow-help receive-availability">{problem || 'Treasury invoice generation is not enabled yet.'}</p>}
+        {!enforced ? <p className="flow-help receive-availability">Fiber deposits require a confirmed salary treasury.</p> : (!info?.depositsEnabled || problem) && <p className="flow-help receive-availability">{problem || 'Treasury invoice generation is not enabled yet.'}</p>}
         {(!invoice || ['cancelled','funded'].includes(invoice.status)) && <div className="receive-generate"><button className="header-mark header-icon form-action-icon" type="submit" aria-label="generate invoice" title="generate invoice" disabled={busy || !enforced || !info?.depositsEnabled}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} /> : <FileText strokeWidth={2.5} />}</button><p className="flow-help">generate invoice</p></div>}
       </form>
-      {invoice && <div className="receive-invoice"><label htmlFor="receive-invoice">{formatAmount(invoice.amount)} CKB invoice</label><textarea id="receive-invoice" value={invoice.invoice} readOnly rows={4} /><button type="button" className="header-mark header-icon form-action-icon" aria-label="copy Fiber invoice" title="copy invoice" onClick={()=>{void navigator.clipboard.writeText(invoice.invoice).then(()=>{setCopied(true);latestNotify.current('fiber invoice copied')}).catch(()=>latestNotify.current('invoice copy failed','error'))}}>{copied ? <Check strokeWidth={2.5} /> : <Copy strokeWidth={2.5} />}</button><p className="flow-help" role="status">{status}</p></div>}
+      {invoice && <div className="receive-invoice"><InvoicePreview key={invoice.id} value={invoice.invoice} label={`${formatAmount(invoice.amount)} CKB invoice`} notify={notify} action={<button type="button" className="header-mark header-icon form-action-icon" aria-label="reset invoice" title="reset invoice" disabled={busy || !['open','cancelled','funded'].includes(invoice.status)} onClick={()=>void resetInvoice()}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <RotateCcw strokeWidth={2.5} aria-hidden="true" />}</button>} /><p className="flow-help" role="status">{status}</p></div>}
       <p className="flow-help">A paid Fiber invoice waits for on-chain treasury funding. It is not immediately spendable salary.</p>
     </div>
   </section>

@@ -25,7 +25,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   const lastHeaderRadius = useRef('31.2px')
   const setupAnimation = useRef<Animation | null>(null)
   const footerAnimation = useRef<Animation | null>(null)
-  const motionTarget = useRef<DOMRect | null>(null)
+  const motionTargetIconHeight = useRef<number | null>(null)
   const motionDirection = useRef<'opening' | 'closing' | null>(null)
   const previousSetupOpen = useRef(false)
 
@@ -105,7 +105,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     const targetStyles = getComputedStyle(header)
     const targetIconHeight = targetStyles.getPropertyValue('--header-height').trim()
     const targetRadius = targetStyles.borderRadius
-    motionTarget.current = target
+    motionTargetIconHeight.current = Number.parseFloat(targetIconHeight)
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       header.classList.remove('header-setup-motion')
       motionDirection.current = null
@@ -153,13 +153,13 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     // Clearing it here restores the full-height fallback and shifts the body
     // before a compact header has even started its opening animation.
     if (setupOpen) return
-    // Reserve the actual header height so the wallet body keeps its inset
-    // while the header resizes or reveals a notification.
+    // Reserve only the icon bar. Revealed information and toasts overlay the
+    // wallet, just as they do on the home page, without pushing its content.
     let disposed = false
     const measure = () => {
       if (disposed) return
-      const height = setupAnimation.current?.playState === 'running' ? motionTarget.current?.height : header.getBoundingClientRect().height
-      if (height !== undefined) space.style.setProperty('--header-rendered-height', `${height}px`)
+      const height = setupAnimation.current?.playState === 'running' ? motionTargetIconHeight.current : header.querySelector('.header-top')?.getBoundingClientRect().height
+      if (height != null) space.style.setProperty('--header-rendered-height', `${height}px`)
     }
     measure()
     void setupAnimation.current?.finished.then(measure).catch(() => {})
@@ -362,7 +362,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
           {hasFeedback && <WalletFeedback wallet={wallet} paused={hovered} />}
         </div>
       </div>
-      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? draft.configView === 'receive' ? 'Treasury Fiber receive' : 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
+      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? draft.configView === 'send' ? 'Send earned salary' : draft.configView === 'receive' ? 'Treasury Fiber receive' : 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
     </header>
   </div>
 }

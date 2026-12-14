@@ -1,31 +1,20 @@
 import { test, expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import {openTreasury} from './helpers/treasury'
 
 async function seedWallet(page: Page) {
-  await page.route('https://fonts.googleapis.com/**', route => route.abort())
-  await page.goto('/e2e/fixtures/treasury.html?storage=browser&page=%2Fwallet%2Fsetup', { waitUntil: 'domcontentloaded' })
-  await page.getByLabel('Treasury name', { exact: true }).fill('Keep these details')
-  await page.getByLabel('Initial deposit minimum (CKB)', { exact: true }).fill('1000')
-  await page.getByLabel('Starting payment (CKB)', { exact: true }).fill('10')
-  await page.getByRole('button', { name: 'Review setup', exact: true }).click()
-  await page.getByRole('button', { name: 'Save treasury', exact: true }).click()
-  await page.evaluate(() => {
-    const key = Object.keys(localStorage).find(key => key.startsWith('tap.treasury.browser.v1:'))!
-    const record = JSON.parse(localStorage.getItem(key)!)
-    const prefix = key.slice(0, key.length - record.id.length)
-    for (let i = 1; i < 50; i++) {
-      const id = crypto.randomUUID()
-      localStorage.setItem(`${prefix}${id}`, JSON.stringify({ ...record, id, previewAddress: undefined, plan: { ...record.plan, name: `Treasury ${i}` } }))
-    }
+  await openTreasury(page,'Keep these details')
+  await page.evaluate(async()=>{
+    for(let i=1;i<50;i++)await window.tapTreasuryTest.seed(`Treasury ${i}`)
   })
-  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.reload({waitUntil:'domcontentloaded'})
   await expect(page.locator('.wallet-address-list > li')).toHaveCount(50)
   await page.mouse.click(2, 300)
   await page.locator('.app-header').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
 }
 
 async function records(page: Page) {
-  return page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('tap.treasury.browser.v1:')).sort().map(key => [key, localStorage.getItem(key)]))
+  return page.evaluate(() => sessionStorage.getItem('tap-test-ledger'))
 }
 
 for (const width of [1440, 390]) {
@@ -35,7 +24,7 @@ for (const width of [1440, 390]) {
     const before = await records(page)
     await expect(page.locator('.wallet-body .treasury-account, .wallet-body .treasury-stage-note')).toHaveCount(0)
     await expect(page.getByRole('region', { name: 'Total spendable balance', exact: true }).locator('.wallet-spendable-value > span').first()).toHaveText('0')
-    await expect(page.locator('.wallet-spendable-value > span').nth(1)).toHaveText('USD')
+    await expect(page.locator('.wallet-spendable-value > span').nth(1)).toHaveText('CKB')
     await expect(page.locator('.wallet-spendable-value > span').first()).toHaveCSS('font-family', '"Redaction 35", Times, serif')
     const first = page.locator('.wallet-treasury-grid').first()
     await expect(first.locator('.wallet-treasury-metrics > .treasury-metric-icon')).toHaveCount(6)

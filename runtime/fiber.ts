@@ -40,6 +40,14 @@ export class FiberClient {
     return this.call<FiberPayment>('send_payment', { invoice, payment_hash: hash, amount: ccc.numToHex(amount), max_fee_amount: ccc.numToHex(maxFee), max_parts: '0x1' })
   }
   get(hash: string) { return this.call<FiberPayment>('get_payment', { payment_hash: hash }) }
+  async outboundCKB() {
+    const {channels}=await this.call<{channels:{state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;local_balance:string;offered_tlc_balance:string}[]}>('list_channels',{})
+    return channels.reduce((sum,channel)=>{
+      if(channel.state.state_name!=='ChannelReady'||!channel.enabled||channel.funding_udt_type_script||(channel.is_one_way&&channel.is_acceptor))return sum
+      const balance=BigInt(channel.local_balance)-BigInt(channel.offered_tlc_balance)
+      return sum+(balance>0n?balance:0n)
+    },0n)
+  }
   keysend(publicKey: string, reference: string, amount: bigint, maxFee: bigint) {
     // FNN 0.10.1 generates its own keysend hash and rejects a supplied hash.
     // This reference allows recovery through list_payments after a lost reply.

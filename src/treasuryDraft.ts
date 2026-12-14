@@ -3,8 +3,8 @@ import type { AppPath } from './navigation'
 
 export interface TreasuryDraftGuard {
   configId: string | null
-  configView: 'settings' | 'receive'
-  openConfig: (id: string, view?: 'settings' | 'receive') => void
+  configView: 'settings' | 'receive' | 'send'
+  openConfig: (id: string, view?: 'settings' | 'receive' | 'send') => void
   dirty: boolean
   suspended: boolean
   confirmation: boolean

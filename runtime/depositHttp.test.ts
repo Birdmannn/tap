@@ -11,11 +11,16 @@ const publicKey='0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f
 test('receive-only HTTP API validates origins, assets and amounts, and exposes only public invoice fields',async()=>{
   const ledger=new PaymentLedger(':memory:')
   ledger.db.exec('CREATE TABLE treasury_deposits(id TEXT PRIMARY KEY,treasury TEXT,invoice TEXT,amount TEXT,status TEXT)')
-  let creations=0
+  let creations=0,cancellations=0
   const deposits={ledger,create:async(id:string,treasury:string,amount:bigint)=>{
     creations++
     ledger.db.prepare("INSERT INTO treasury_deposits VALUES(?,?,?,?,'open')").run(id,treasury,'fibt1fixture',String(amount))
     return {id,invoice:'fibt1fixture',status:'open'}
+  },cancel:async(id:string)=>{
+    cancellations++
+    const row=ledger.db.prepare('SELECT * FROM treasury_deposits WHERE id=?').get(id)!
+    ledger.db.prepare("UPDATE treasury_deposits SET status='cancelled' WHERE id=?").run(id)
+    return {id,invoice:row.invoice,amount:row.amount,asset:'ckb',status:'cancelled'}
   }} as unknown as TreasuryDeposits
   const fiber={call:async()=>({pubkey:publicKey})} as unknown as FiberClient
   const origin='http://127.0.0.1:5173',handler=depositHandler(fiber,deposits,origin)
@@ -41,6 +46,14 @@ test('receive-only HTTP API validates origins, assets and amounts, and exposes o
     assert.equal(creations,1)
     const status=await fetch(base+`/v1/deposit-invoices/${request.requestId}`,{headers:{Origin:origin}})
     assert.deepEqual(await status.json(),expected)
+    const cancelPath=base+`/v1/deposit-invoices/${request.requestId}/cancel`
+    assert.equal((await fetch(cancelPath,{method:'POST',headers:{Origin:'https://example.invalid','Content-Type':'application/json'},body:'{}'})).status,403)
+    assert.equal(cancellations,0)
+    const cancelled=await fetch(cancelPath,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})
+    assert.equal(cancelled.status,200)
+    assert.deepEqual(await cancelled.json(),{...expected,status:'cancelled'})
+    assert.equal(cancellations,1)
+    assert.equal((await send({...request,requestId:'request_fixture_0002',amount:'20000000000'})).status,200)
     assert.equal((await fetch(base+'/v1/send',{method:'POST',headers:{Origin:origin}})).status,404)
   }finally{server.close();server.closeAllConnections();await once(server,'close');ledger.close()}
 })

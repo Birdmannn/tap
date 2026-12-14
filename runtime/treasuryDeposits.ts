@@ -60,6 +60,30 @@ export class TreasuryDeposits {
     const parsed = result.invoice
     if (!result.invoice_address || parsed.currency !== 'Fibt' || parsed.data.payment_hash !== hash || BigInt(parsed.amount ?? '0') !== amount || parsed.data.attrs.some(attr => 'udt_script' in attr)) throw new Error('Fiber deposit invoice does not match its saved request.')
   }
+  async cancel(id: string) {
+    const row = this.ledger.db.prepare('SELECT * FROM treasury_deposits WHERE id=?').get(id)
+    if (!row?.invoice) throw new Error('This deposit invoice is not available to reset.')
+    if (row.raw || !['open','cancelled'].includes(row.status as string)) throw new Error('This invoice is already being paid or funded and cannot be reset.')
+    const verify = (result: Awaited<ReturnType<FiberClient['invoice']>>) => {
+      this.acceptInvoice(row.hash as string, BigInt(row.amount as string), result)
+      if (result.invoice_address !== row.invoice) throw new Error('Invoice cancellation did not match this deposit.')
+      return result
+    }
+    let current = verify(await this.fiber.invoice(row.hash as string))
+    if (current.status !== 'Cancelled') {
+      if (!['Open','Received','Expired'].includes(current.status)) throw new Error('This invoice is already being paid or funded and cannot be reset.')
+      try { current = verify(await this.fiber.call('cancel_invoice', { payment_hash: row.hash })) }
+      catch {
+        // A lost cancellation reply is recovered by checking the same hash.
+        // Keep the invoice locked unless the node confirms cancellation.
+        current = verify(await this.fiber.invoice(row.hash as string))
+      }
+    }
+    if (current.status !== 'Cancelled') throw new Error('Invoice cancellation is not confirmed. Retry reset.')
+    const updated = this.ledger.db.prepare("UPDATE treasury_deposits SET status='cancelled' WHERE id=? AND raw IS NULL AND status IN ('open','cancelled')").run(id)
+    if (updated.changes !== 1) throw new Error('This deposit is being processed and cannot be reset.')
+    return { id, invoice: row.invoice as string, amount: row.amount as string, asset: 'ckb' as const, status: 'cancelled' }
+  }
   private async prepareFunding(lock: ccc.Script, amount: bigint) {
     const tx = ccc.Transaction.from({ outputs: [{ lock, capacity: amount }], outputsData: ['0x'] })
     if (tx.outputs[0].capacity !== amount) throw new Error('Deposit is below its required CKB cell capacity.')
@@ -70,7 +94,7 @@ export class TreasuryDeposits {
   }
   async once(allowNew = true) {
     const client = this.signer.client
-    const rows = this.ledger.db.prepare("SELECT * FROM treasury_deposits WHERE status<>'funded' ORDER BY rowid").all()
+    const rows = this.ledger.db.prepare("SELECT * FROM treasury_deposits WHERE status NOT IN ('funded','cancelled') ORDER BY rowid").all()
     for (const row of rows) {
       try {
         if (!row.raw) {

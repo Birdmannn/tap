@@ -1,0 +1,134 @@
+import {ccc} from '@ckb-ccc/core'
+import {findEarningState,verifyEarnings} from './earnings.ts'
+import type {ReserveDeployment} from '../src/enforcedTreasury.ts'
+import {nodePublicKey} from '../src/treasuryRecipient.ts'
+import {FiberClient} from './fiber.ts'
+import {PaymentLedger} from './ledger.ts'
+
+export interface RecipientConnection {
+  publicKey:string; rpcUrl:string; token?:string; p2pAddress?:string
+  ownerLockHash?:string; allowLocalOwnerEnrollment?:boolean
+  acceptTapChannels?:boolean; acceptanceFundingCkb?:string
+}
+export interface SetupStatus {treasury:string;owner:string;recipient:{mode:'tap'}|{mode:'node';publicKey:string};status:string;ready:boolean;message:string;channelId?:string;channelReady?:boolean;balanceReady?:boolean}
+interface Channel {channel_id:string;pubkey:string;state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean}
+const usable=(c:Channel)=>c.enabled&&!c.funding_udt_type_script&&!(c.is_one_way&&c.is_acceptor)&&c.state.state_name==='ChannelReady'
+
+export class TreasurySetup {
+  private running=false
+  constructor(readonly client:ccc.Client,readonly deployment:ReserveDeployment,readonly fiber:FiberClient,readonly ledger:PaymentLedger,readonly connections:RecipientConnection[]=[],readonly channelFunding=1000n*100_000_000n,readonly maxChannels=4){
+    if(channelFunding<200n*100_000_000n||channelFunding>(1n<<64n)-1n||!Number.isInteger(maxChannels)||maxChannels<1||maxChannels>100)throw new Error('Configure bounded channel funding and a channel limit.')
+    ledger.db.exec(`CREATE TABLE IF NOT EXISTS treasury_setups(treasury TEXT PRIMARY KEY,owner TEXT NOT NULL,public_key TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS recipient_channels(public_key TEXT PRIMARY KEY,state TEXT NOT NULL,temporary_id TEXT,channel_id TEXT,amount TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS node_balance_checks(public_key TEXT NOT NULL,owner TEXT NOT NULL,checked_at INTEGER NOT NULL,PRIMARY KEY(public_key,owner));
+      CREATE TABLE IF NOT EXISTS recipient_acceptances(temporary_id TEXT PRIMARY KEY,public_key TEXT NOT NULL,state TEXT NOT NULL,channel_id TEXT);`)
+    const keys=new Set<string>()
+    for(const connection of connections){
+      connection.publicKey=nodePublicKey(connection.publicKey)
+      if(keys.has(connection.publicKey))throw new Error('Duplicate recipient connection.');keys.add(connection.publicKey)
+      new FiberClient(connection.rpcUrl,connection.token)
+      if(connection.allowLocalOwnerEnrollment!==undefined&&typeof connection.allowLocalOwnerEnrollment!=='boolean')throw new Error('Local owner enrollment must be explicitly true or false.')
+      if(connection.allowLocalOwnerEnrollment && !['127.0.0.1','localhost','[::1]'].includes(new URL(connection.rpcUrl).hostname))throw new Error('Remote node balance access requires a configured owner.')
+      if(connection.acceptTapChannels && !['127.0.0.1','localhost','[::1]'].includes(new URL(connection.rpcUrl).hostname))throw new Error('Automatic acceptance is limited to an explicitly approved local test node.')
+      if(connection.acceptTapChannels && (ccc.fixedPointFrom(connection.acceptanceFundingCkb??'1000')<200n*100_000_000n||ccc.fixedPointFrom(connection.acceptanceFundingCkb??'1000')>1000n*100_000_000n))throw new Error('Local acceptance contribution must be between 200 and 1000 testnet CKB.')
+      if(connection.ownerLockHash&&!/^0x[0-9a-f]{64}$/.test(connection.ownerLockHash))throw new Error('Invalid recipient connection owner.')
+      if(connection.p2pAddress && (connection.p2pAddress.length>500||!connection.p2pAddress.includes('/p2p/')))throw new Error('Use a full peer multiaddress for a configured recipient.')
+    }
+  }
+  async ensure(treasury:string){
+    const cell=await findEarningState(this.client,this.deployment,treasury)
+    const proof=await verifyEarnings(this.client,this.deployment,cell,await this.fiber.fundingLock())
+    const publicKey=proof.recipient.mode==='node'?nodePublicKey(proof.recipient.publicKey):''
+    const prior=this.ledger.db.prepare('SELECT * FROM treasury_setups WHERE treasury=?').get(treasury)
+    if(prior&&(prior.owner!==proof.owner||prior.public_key!==publicKey))throw new Error('Treasury setup identity changed; reconcile before continuing.')
+    this.ledger.db.prepare('INSERT OR IGNORE INTO treasury_setups VALUES(?,?,?)').run(treasury,proof.owner,publicKey)
+    this.ledger.db.prepare('INSERT OR IGNORE INTO registered VALUES(?)').run(treasury)
+    return this.status(treasury)
+  }
+  async status(treasury:string,knownChannels?:Channel[]):Promise<SetupStatus>{
+    const row=this.ledger.db.prepare('SELECT * FROM treasury_setups WHERE treasury=?').get(treasury)
+    if(!row)throw new Error('Confirm and register this treasury before checking setup.')
+    if(!row.public_key)return {treasury,owner:row.owner as string,recipient:{mode:'tap'},status:'ready',ready:true,message:'treasury ready'}
+    const publicKey=row.public_key as string
+    const channels=knownChannels??(await this.fiber.call<{channels:Channel[]}>('list_channels',{})).channels
+    const existing=channels.find(c=>nodePublicKey(c.pubkey)===publicKey&&usable(c))
+    if(existing){
+      this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'ready',NULL,?,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state='ready',channel_id=excluded.channel_id,error='',updated_at=excluded.updated_at").run(publicKey,existing.channel_id,'0',Date.now())
+      const balanceReady=Boolean(this.ledger.db.prepare('SELECT 1 FROM node_balance_checks WHERE public_key=? AND owner=?').get(publicKey,row.owner))
+      return {treasury,owner:row.owner as string,recipient:{mode:'node',publicKey},status:balanceReady?'ready':'balance-approval',ready:balanceReady,channelReady:true,balanceReady,message:balanceReady?'treasury, channel and node balance ready':'channel ready; connect your node balance to finish setup',channelId:existing.channel_id}
+    }
+    const pending=channels.find(c=>nodePublicKey(c.pubkey)===publicKey&&c.state.state_name!=='Closed')
+    const job=this.ledger.db.prepare('SELECT * FROM recipient_channels WHERE public_key=?').get(publicKey)
+    return {treasury,owner:row.owner as string,recipient:{mode:'node',publicKey},status:pending?'channel-pending':job?.state==='ready'?'channel-unavailable':job?.state as string||'queued',ready:false,message:pending?'waiting for channel acceptance and funding confirmation':job?.error as string||'connecting your recipient node',...(pending?{channelId:pending.channel_id}:{})}
+  }
+  private async acceptLocal(publicKey:string){
+    const config=this.connections.find(c=>c.publicKey===publicKey)
+    if(!config?.acceptTapChannels)return
+    const job=this.ledger.db.prepare('SELECT temporary_id FROM recipient_channels WHERE public_key=?').get(publicKey)
+    if(!job?.temporary_id)return
+    const temporaryId=job.temporary_id as string
+    if(this.ledger.db.prepare('SELECT 1 FROM recipient_acceptances WHERE temporary_id=?').get(temporaryId))return
+    const recipient=new FiberClient(config.rpcUrl,config.token)
+    try{
+      const [info,tap]=await Promise.all([recipient.call<{pubkey:string;chain_hash:string}>('node_info'),this.fiber.call<{pubkey:string;chain_hash:string}>('node_info')])
+      if(nodePublicKey(info.pubkey)!==publicKey||info.chain_hash!==tap.chain_hash)throw new Error('Local acceptance node identity/network mismatch.')
+      const {channels}=await recipient.call<{channels:(Channel&{is_acceptor?:boolean})[]}>('list_channels',{only_pending:true})
+      if(!channels.some(c=>c.channel_id===temporaryId&&nodePublicKey(c.pubkey)===nodePublicKey(tap.pubkey)&&c.is_acceptor&&c.state.state_name==='NegotiatingFunding'))return
+      if(!this.ledger.db.prepare("INSERT OR IGNORE INTO recipient_acceptances VALUES(?,?,'submitting',NULL)").run(temporaryId,publicKey).changes)return
+      try{
+        const accepted=await recipient.call<{channel_id:string}>('accept_channel',{temporary_channel_id:temporaryId,funding_amount:ccc.numToHex(ccc.fixedPointFrom(config.acceptanceFundingCkb??'1000'))})
+        this.ledger.db.prepare("UPDATE recipient_acceptances SET state='accepted',channel_id=? WHERE temporary_id=?").run(accepted.channel_id,temporaryId)
+      }catch{this.ledger.db.prepare("UPDATE recipient_acceptances SET state='unknown' WHERE temporary_id=?").run(temporaryId)}
+    }catch(error){this.ledger.db.prepare('UPDATE recipient_channels SET error=? WHERE public_key=?').run(error instanceof Error?error.message:'Local acceptance unavailable.',publicKey)}
+  }
+  async once(){
+    if(this.running)return;this.running=true
+    try{
+      for(const row of this.ledger.db.prepare("SELECT DISTINCT public_key FROM treasury_setups WHERE public_key<>''").all()){
+        const publicKey=row.public_key as string
+        const {channels}=await this.fiber.call<{channels:Channel[]}>('list_channels',{})
+        const existing=channels.find(c=>nodePublicKey(c.pubkey)===publicKey&&c.state.state_name!=='Closed')
+        if(existing){
+          this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,?,NULL,?,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state=excluded.state,channel_id=excluded.channel_id,error='',updated_at=excluded.updated_at").run(publicKey,usable(existing)?'ready':'channel-pending',existing.channel_id,'0',Date.now())
+          if(!usable(existing))await this.acceptLocal(publicKey)
+          continue
+        }
+        const job=this.ledger.db.prepare('SELECT * FROM recipient_channels WHERE public_key=?').get(publicKey)
+        // A submitted or ambiguous open is never repeated, including after restart.
+        if(job&&job.state!=='connecting')continue
+        if(job&&Date.now()-Number(job.updated_at)<10_000)continue
+        if(channels.filter(c=>c.state.state_name!=='Closed').length>=this.maxChannels)continue
+        const config=this.connections.find(c=>c.publicKey===publicKey)
+        try{
+          const {peers}=await this.fiber.call<{peers:{pubkey:string}[]}>('list_peers')
+          if(!peers.some(p=>nodePublicKey(p.pubkey)===publicKey)){
+            await this.fiber.call('connect_peer',config?.p2pAddress?{address:config.p2pAddress,save:true}:{pubkey:publicKey,save:true})
+            // connect_peer acknowledges the dial, not a completed handshake.
+            // Observe the peer in a later cycle before allocating a channel.
+            this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'connecting',NULL,NULL,?,'waiting for the node connection',?) ON CONFLICT(public_key) DO UPDATE SET error=excluded.error,updated_at=excluded.updated_at WHERE state='connecting'").run(publicKey,String(this.channelFunding),Date.now());continue
+          }
+        }catch{
+          this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'connecting',NULL,NULL,?,'node not reachable; make it discoverable or configure its peer address',?) ON CONFLICT(public_key) DO UPDATE SET error=excluded.error,updated_at=excluded.updated_at WHERE state='connecting'").run(publicKey,String(this.channelFunding),Date.now());continue
+        }
+        this.ledger.db.exec('BEGIN IMMEDIATE')
+        let acquired=false
+        try{
+          // A lifetime cap is conservative: unresolved/closed jobs retain their
+          // budget until an operator reconciles them. Separate processes share it.
+          const count=Number(this.ledger.db.prepare("SELECT COUNT(*) AS count FROM recipient_channels WHERE amount<>'0' AND state<>'connecting'").get()!.count)
+          const latest=this.ledger.db.prepare('SELECT state FROM recipient_channels WHERE public_key=?').get(publicKey)
+          if(count<this.maxChannels&&(!latest||latest.state==='connecting')){
+            this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'opening',NULL,NULL,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state='opening',amount=excluded.amount,error='',updated_at=excluded.updated_at").run(publicKey,String(this.channelFunding),Date.now());acquired=true
+          }
+          this.ledger.db.exec('COMMIT')
+        }catch(error){this.ledger.db.exec('ROLLBACK');throw error}
+        if(!acquired)continue
+        try{
+          const opened=await this.fiber.call<{temporary_channel_id:string}>('open_channel',{pubkey:publicKey,funding_amount:ccc.numToHex(this.channelFunding),public:false})
+          if(!/^0x[0-9a-f]{64}$/i.test(opened.temporary_channel_id))throw new Error('Unexpected channel reference.')
+          this.ledger.db.prepare("UPDATE recipient_channels SET state='channel-pending',temporary_id=?,updated_at=? WHERE public_key=?").run(opened.temporary_channel_id,Date.now(),publicKey)
+        }catch{this.ledger.db.prepare("UPDATE recipient_channels SET state='unknown',error='channel opening needs reconciliation; no duplicate channel will be opened',updated_at=? WHERE public_key=?").run(Date.now(),publicKey)}
+      }
+    }finally{this.running=false}
+  }
+}

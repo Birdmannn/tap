@@ -446,7 +446,7 @@ footer { background: #000; padding-inline: 24px; }
 .wallet-spendable-value > span:nth-child(-n+2) { font-family: 'Redaction 35', Times, serif; font-style: italic; font-weight: 400; }
 .wallet-spendable-value > span:first-child { font-size: clamp(48px, 5vw, 72px); letter-spacing: -2px; line-height: 1.2; }
 .wallet-spendable-value > span:nth-child(2) { font-size: clamp(20px, 2vw, 28px); font-weight: 400; color: #777; }
-.wallet-spendable-info { align-self: center; }
+.wallet-spendable-info { display: inline-flex; align-items: center; align-self: center; }
 .wallet-spendable-info .treasury-metric-icon { position: static; }
 .wallet-spendable-info .treasury-metric-icon::after { display: none; }
 .wallet-treasury-grid { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; border: 1px solid #dedede; }
@@ -771,6 +771,12 @@ button.treasury-metric-icon { cursor: pointer; }
 .treasury-address-cell { position: relative; min-width: 0; isolation: isolate; }
 .treasury-address-prefix { min-width: 0; overflow: hidden; }
 .treasury-address-ellipsis, .treasury-address-tail { flex-shrink: 0; }
+.address-reveal { display: flex; width: 100%; min-width: 0; }
+.wallet-treasury-address:has(.address-reveal) { font-kerning: none; font-variant-ligatures: none; }
+.address-reveal > .treasury-address-prefix { flex: 0 1 auto; }
+.address-reveal-character { position: relative; display: inline-block; }
+.address-reveal-character::before { content: attr(data-final-character); visibility: hidden; }
+.address-reveal-glyph { position: absolute; inset: 0; text-align: center; }
 .treasury-address-copy {
   position: absolute; inset: 0; width: 100%; border: 0; border-radius: 0;
   display: grid; place-items: center; padding: 0; color: #000;
@@ -799,10 +805,27 @@ button.treasury-metric-icon { cursor: pointer; }
 .receive-public-key { display: block; overflow-wrap: anywhere; font-family: 'Manrope', sans-serif; font-size: clamp(18px, 2vw, 26px); line-height: 1.6; color: #aaa; margin: 0 0 32px; }
 .treasury-receive-panel .treasury-form-grid { align-items: end; }
 .treasury-receive-panel :is(input, select, textarea) { font-family: 'Manrope', sans-serif; }
-.receive-generate { text-align: center; margin: 28px 0; }
-.receive-generate .flow-help { margin-inline: auto; }
-.receive-invoice { border-top: 1px solid #ffffff30; margin-top: 24px; padding-top: 24px; }
-.receive-invoice textarea { display: block; width: 100%; resize: vertical; background: transparent; color: #fff; border: 0; border-bottom: 1px solid #ffffff50; border-radius: 0; padding: 12px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.receive-generate { display: flex; flex-direction: column; align-items: center; text-align: center; margin: 28px 0; }
+.receive-generate .flow-help { margin: 0; }
+.receive-invoice { margin-top: 24px; }
+.receive-invoice-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.receive-invoice-heading .receive-invoice-label { display: block; margin: 0; }
+.receive-invoice-grid {
+  --invoice-height: calc((var(--setup-viewport-height, 100dvh) - var(--header-top) - var(--setup-footer-height, 70px) - var(--setup-bottom)) * .4);
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); height: var(--invoice-height);
+  border-block: 1px solid #ffffff30;
+}
+.receive-invoice-text-box { min-height: 0; overflow: hidden; }
+.receive-invoice-text { display: block; height: 100%; overflow: hidden; padding: clamp(16px, 2vw, 24px); color: #aaa; font-family: 'Manrope', sans-serif; font-size: 15px; line-height: 1.7; overflow-wrap: anywhere; }
+.receive-invoice-qr { display: grid; place-items: center; min-width: 0; min-height: 0; border-left: 1px solid #ffffff30; padding: clamp(16px, 2vw, 24px); }
+.receive-invoice-qr svg { display: block; width: 100%; height: 100%; max-width: 100%; max-height: 100%; min-height: 0; }
+@media (max-width: 760px) {
+  .receive-invoice-grid { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .receive-invoice-text-box { height: max(140px, calc(var(--invoice-height) * .55)); }
+  .receive-invoice-qr { height: max(240px, var(--invoice-height)); border-left: 0; border-top: 1px solid #ffffff30; }
+}
+.treasury-send-panel textarea { display: block; width: 100%; resize: vertical; background: transparent; color: #fff; border: 0; border-bottom: 1px solid #ffffff50; padding: 12px 0; font: inherit; line-height: 1.6; }
+.treasury-send-panel p { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .treasury-address-copy, .treasury-address-invoice, .treasury-address-copy-icon, .treasury-address-check-icon { transition: none; }
 }
@@ -820,3 +843,12 @@ button.treasury-metric-icon { cursor: pointer; }
 .treasury-metric-click .treasury-metric-tooltip::before { content: ''; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
 
 @media (prefers-reduced-motion: reduce) { .wallet-treasury-grid .treasury-metric-click .treasury-metric-tooltip, .treasury-metric-content::after { transition: none; } }
+
+.wallet-balance-source { display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; margin-top: 12px; color: #777; font-family: 'Redaction', Times, serif; }
+.wallet-balance-source label { margin: 0; font: inherit; }
+.wallet-balance-source select { display: inline-block; width: auto; max-width: 100%; margin: 0 0 0 8px; padding: 4px 0; border: 0; border-radius: 0; font: inherit; background: transparent; }
+.wallet-balance-source .flow-help { flex-basis: 100%; margin: 0; }
+.node-balance-connect { color: #171717; }
+.node-balance-connect:focus-visible { outline-color: currentColor; }
+.wallet-treasury-pending { padding: 24px 0; border-block: 1px solid #dedede; }
+.wallet-treasury-pending p { font-family: 'Redaction', Times, serif; color: #777; }

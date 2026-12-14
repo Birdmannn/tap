@@ -7,6 +7,7 @@ import { ReleaseWorker, verifyNode } from './worker.ts'
 import { verifyReserveDeployment } from '../src/enforcedTreasury.ts'
 import { verifyReleasedSalary } from './releases.ts'
 import { TreasuryDeposits } from './treasuryDeposits.ts'
+import { SalaryAdvances } from './advanceService.ts'
 import type { ReserveDeployment } from '../src/enforcedTreasury.ts'
 
 async function main() {
@@ -21,9 +22,14 @@ async function main() {
     console.log(JSON.stringify({ network: 'testnet', contractVerified: true, codeHash: deployment.codeHash, fundingAddress: ccc.Address.fromScript(funding, client).toString(), channels: info.channel_count ?? 'unknown' }, null, 2)); return
   }
   await mkdir('.tap-runtime', { recursive: true, mode: 0o700 })
-  const ledger = new PaymentLedger('.tap-runtime/payments.sqlite'); await chmod('.tap-runtime/payments.sqlite', 0o600)
+  const ledger = new PaymentLedger('.tap-runtime/payments.sqlite',ccc.fixedPointFrom(process.env.TAP_ADVANCE_LIMIT_CKB || '1000')); await chmod('.tap-runtime/payments.sqlite', 0o600)
   try {
-    const service = new SalaryPayments(ledger, fiber, process.env.TAP_ORIGIN || 'http://localhost:5173')
+    const advances=new SalaryAdvances(client,deployment,fiber,ledger)
+    const service = new SalaryPayments(ledger, fiber, process.env.TAP_ORIGIN || 'http://localhost:5173',advances)
+    if(command==='balance'){
+      const owner=await ccc.Address.fromString(process.argv[3],client)
+      console.log(JSON.stringify(await advances.balance(process.argv[4],owner.script.hash()),(_,value)=>typeof value==='bigint'?String(value):value,2));return
+    }
     if (command === 'register') {
       let treasury = process.argv[3]
       if (treasury.startsWith('ckt1')) {
@@ -55,13 +61,13 @@ async function main() {
     }
     if (command === 'deposit-rebroadcast') { console.log(await deposits.rebroadcast(process.argv[3])); return }
     if (command === 'rebroadcast') { console.log(await worker.rebroadcast(process.argv[3] as ccc.Hex)); return }
-    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, register, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
+    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, register, balance, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
     do {
       try { await worker.once() } catch (error) {
         if (command !== 'watch') throw error
         console.error(error instanceof Error ? error.message : 'Operator cycle failed; retrying without rebuilding pending transactions.')
       }
-      if (command === 'watch') await new Promise(resolve => setTimeout(resolve, 15_000))
+      if (command === 'watch') await new Promise(resolve => setTimeout(resolve, 1000))
     } while (command === 'watch')
   } finally { ledger.close() }
 }

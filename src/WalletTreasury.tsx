@@ -4,6 +4,7 @@ import { Activity, ArrowDown, ArrowUp, ClockFading, createLucideIcon, Droplets, 
 import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
+import type {WalletRuntime} from './useWalletRuntime'
 import { estimateLifetime, formatLifetime } from './treasuryLifetime'
 import { compactLifetime, paymentChange, ratePeriod, usdValue } from './treasuryDisplay'
 
@@ -14,6 +15,7 @@ const Pocket = createLucideIcon('Pocket', [
   ['polyline', { points: '8 10 12 14 16 10', key: 'fold' }],
 ])
 import TreasuryAddress from './TreasuryAddress'
+import NodeBalanceButton from './NodeBalanceButton'
 
 function Metric({ icon: Icon, mark, value, tooltip, onClick, expanded, controls, clickTooltip = false, hideTooltip = false, className = '', children }: {
   icon?: LucideIcon; mark?: ReactNode; value?: ReactNode; tooltip: string; onClick?: () => void; expanded?: boolean; controls?: string; clickTooltip?: boolean; hideTooltip?: boolean; className?: string; children?: ReactNode
@@ -76,7 +78,7 @@ export default function WalletTreasury({ treasury, onConfig, configOpen, onRecei
   const savingsChange = paymentChange(plan, funding?.remaining, activity?.payment)
   const statusTooltip = active
     ? `this treasury is active and pays ${rate.pending ? 'an amount awaiting USD valuation' : `${rate.text} USD`} per ${period}.${rate.pending ? ' the displayed 0 USD is a placeholder until pricing is connected.' : ''}`
-    : `this treasury is inactive, so its siphon rate is 0 USD/${period}. ${preview ? 'this browser-saved preview address cannot receive funds.' : 'automatic payments are not enabled.'}`
+    : `this treasury is inactive, so its siphon rate is 0 USD/${period}. payments start after confirmed funding and the configured start conditions.`
   const remainingShare = funding && funding.totalDeposited > 0n && funding.remaining >= 0n && funding.remaining <= funding.totalDeposited
     ? Number(funding.remaining * 10_000n / funding.totalDeposited) / 10_000
     : null
@@ -99,7 +101,7 @@ export default function WalletTreasury({ treasury, onConfig, configOpen, onRecei
     : 'this treasury has no rewards yet, so its rewards value is 0 USD.'
 
   return <li data-treasury-id={id} className="wallet-treasury-grid" aria-label={`Treasury ${plan.name}`}>
-    <TreasuryAddress className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
+    <TreasuryAddress animateOnMount className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
     <div className="wallet-treasury-identity">
       <h2 className="wallet-treasury-name">{plan.name}</h2>
       <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Usd text={rate.text} period={period} /> : undefined} tooltip={statusTooltip} /></div>
@@ -117,16 +119,26 @@ export default function WalletTreasury({ treasury, onConfig, configOpen, onRecei
   </li>
 }
 
-export function SpendableBalance() {
+export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend }: { runtime?:WalletRuntime; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean }) {
+  const nodePrompt = 'connect your node to read its spendable balance'
+  const problem = runtime?.problem.toLowerCase() ?? ''
+  const connectionPrompt = problem.trim().replace(/[.!?]+$/, '') === nodePrompt
+  const nodeDisconnected = runtime?.personal && (!runtime.readAuthorized || connectionPrompt)
+  const showConnect = runtime?.personal && (!runtime.readAuthorized || Boolean(problem))
+  const balanceTooltip = nodeDisconnected ? 'use the link icon to approve balance access in joyid.' : problem ? `${runtime?.balance ? 'the last received balance is shown. ' : ''}${problem}` : runtime?.personal ? 'your node’s spendable CKB across all ready channels, excluding locked and outgoing pending funds. updated about once per second.' : 'earned CKB available in your Tap wallet. unreleased treasury funds are excluded.'
   return <section className="wallet-spendable" aria-label="Total spendable balance">
     <span className="wallet-spendable-label">total spendable balance</span>
     <div className="wallet-spendable-row">
-      <div className="wallet-spendable-value"><span>0</span><span>USD</span><span className="wallet-spendable-info"><Metric icon={Activity} tooltip="Showing 0 USD until the spendable payment balance and its USD valuation are connected. Treasury funding and planned income are not spendable balance." /></span></div>
+      <div className="wallet-spendable-value"><span>{runtime?.balance?formatAmount(runtime.balance.amount):'0'}</span><span>CKB</span><span className="wallet-spendable-info"><Metric icon={Activity} tooltip={balanceTooltip} />{showConnect&&<NodeBalanceButton connecting={runtime.connecting} onClick={()=>runtime.connect()} />}</span></div>
       <div className="wallet-spendable-actions" role="group" aria-label="Balance actions">
-        <button type="button" className="header-mark header-icon" aria-label="add" title="add" aria-disabled="true"><Plus strokeWidth={2.5} aria-hidden="true" /></button>
-        <button type="button" className="header-mark header-icon" aria-label="send" title="send" aria-disabled="true"><ArrowUp strokeWidth={2.5} aria-hidden="true" /></button>
+        <button type="button" className="header-mark header-icon" aria-label="new treasury" title="new treasury" disabled={!canCreate} onClick={onCreate}><Plus strokeWidth={2.5} aria-hidden="true" /></button>
+        <button type="button" className="header-mark header-icon" aria-label="send" title="send" aria-disabled={!canSend} onClick={canSend?onSend:undefined}><ArrowUp strokeWidth={2.5} aria-hidden="true" /></button>
         <button type="button" className="header-mark header-icon" aria-label="receive" title="receive" aria-disabled="true"><ArrowDown strokeWidth={2.5} aria-hidden="true" /></button>
       </div>
     </div>
+    {runtime&&(runtime.sources.length>1||!runtime.personal||nodeDisconnected||Boolean(problem&&!connectionPrompt))&&<div className="wallet-balance-source">
+      {runtime.sources.length>1?<><label>balance source<select aria-label="Balance source" value={runtime.source} onChange={event=>runtime.selectSource(event.target.value)}>{runtime.sources.map(source=><option key={source} value={source}>{source==='tap'?'Tap wallet':`your node · ${source.slice(0,10)}…${source.slice(-6)}`}</option>)}</select></label>{nodeDisconnected&&<span>{nodePrompt}</span>}</>:nodeDisconnected?<span>{nodePrompt}</span>:!runtime.personal?<span>Tap wallet</span>:null}
+      {problem&&!connectionPrompt&&<p className="flow-help" role="status">{problem}</p>}
+    </div>}
   </section>
 }

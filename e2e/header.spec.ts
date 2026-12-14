@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import {openTreasury} from './helpers/treasury'
 
 test('header expands on hover, stays open over its content, and overlays the page', async ({ page }) => {
   await page.goto('/', { waitUntil: 'domcontentloaded' })
@@ -19,6 +20,41 @@ test('header expands on hover, stays open over its content, and overlays the pag
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.header-backdrop')).toHaveCSS('opacity', '0')
   await expect.poll(async () => (await header.boundingBox())!.height).toBeCloseTo(collapsed!.height, 0)
+})
+
+for(const width of [1440,390])test(`wallet about hover overlays the page without moving content at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:900})
+  await openTreasury(page,'Stationary wallet')
+  await page.mouse.click(2,300)
+  await page.addStyleTag({content:'.wallet-body { min-height:1600px; }'})
+  const header=page.locator('.app-header'),about=page.getByRole('button',{name:'About Tap',exact:true})
+  for(const scroll of [0,150]){
+    await page.evaluate(y=>scrollTo(0,y),scroll)
+    await expect(header).toHaveClass(scroll?/app-header-compact/:/app-header-connected/)
+    await header.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)))
+    const collapsed=(await header.boundingBox())!.height
+    await page.evaluate(()=>{
+      const state=window as typeof window&{walletHoverTrace?:{frame:number;positions:number[][]}}
+      const trace={frame:0,positions:[] as number[][]};state.walletHoverTrace=trace
+      const sample=()=>{
+        trace.positions.push([document.querySelector('.wallet-body')!.getBoundingClientRect().top,document.querySelector('.wallet-spendable')!.getBoundingClientRect().top,scrollY])
+        trace.frame=requestAnimationFrame(sample)
+      };sample()
+    })
+    await about.hover()
+    await expect(about).toHaveAttribute('aria-expanded','true')
+    await expect(page.locator('.header-backdrop')).toHaveCSS('opacity','1')
+    await expect.poll(async()=>(await header.boundingBox())!.height).toBeGreaterThan(collapsed+15)
+    await page.getByText('tap: treasury allowance protocol',{exact:true}).hover()
+    await page.mouse.move(0,0)
+    await expect(about).toHaveAttribute('aria-expanded','false')
+    await expect.poll(async()=>(await header.boundingBox())!.height).toBeCloseTo(collapsed,1)
+    const positions=await page.evaluate(()=>{
+      const trace=(window as typeof window&{walletHoverTrace:{frame:number;positions:number[][]}}).walletHoverTrace
+      cancelAnimationFrame(trace.frame);return trace.positions
+    })
+    for(const position of positions)for(let index=0;index<position.length;index++)expect(position[index]).toBeCloseTo(positions[0][index],1)
+  }
 })
 
 test('keyboard focus reveals content and Escape closes it', async ({ page }) => {

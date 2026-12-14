@@ -163,7 +163,7 @@ export async function chainMedianTime(client: ccc.Client): Promise<bigint> {
   timestamps.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
   return timestamps[Math.floor(timestamps.length / 2)] / 1000n
 }
-export async function buildReserveTransition(signer: ccc.Signer, stateCell: ccc.Cell, command: ReserveCommand, beneficiary: ccc.Script, d: ReserveDeployment) {
+export async function buildReserveTransition(signer: ccc.Signer, stateCell: ccc.Cell, command: ReserveCommand, beneficiary: ccc.Script, d: ReserveDeployment, options: { fundMinimum?: boolean } = {}) {
   await verifyReserveDeployment(signer.client, d)
   const live = await signer.client.getCellLiveNoCache(stateCell.outPoint, true)
   if (!live || live.outputData !== stateCell.outputData) throw new Error('The reserve changed. Refresh before retrying.')
@@ -186,7 +186,9 @@ export async function buildReserveTransition(signer: ccc.Signer, stateCell: ccc.
   const tx = ccc.Transaction.from({ inputs: [ccc.CellInput.from({ ...live, since: ABSOLUTE_TIMESTAMP | now }), ...(command.kind === 'deposit' ? [ccc.CellInput.from(command.cell)] : [])], outputs: [output], outputsData: [encodeReserve(after)], headerDeps, cellDeps: [{ outPoint: d.outPoint, depType: 'code' }] })
   if (amount) {
     const payment = ccc.CellOutput.from({ lock: beneficiary, capacity: amount })
-    if (amount < BigInt(payment.occupiedSize) * 100_000_000n) throw new Error('Earned credit must accumulate to the CKB output minimum before release.')
+    const minimum=BigInt(payment.occupiedSize)*100_000_000n
+    if (amount < minimum && !options.fundMinimum) throw new Error('Earned credit must accumulate to the CKB output minimum before release.')
+    if(amount<minimum)payment.capacity=minimum
     tx.outputs.push(payment); tx.outputsData.push('0x')
   }
   const commandBytes = new Uint8Array(11), view = new DataView(commandBytes.buffer)
@@ -194,6 +196,7 @@ export async function buildReserveTransition(signer: ccc.Signer, stateCell: ccc.
   view.setUint16(1, command.kind === 'accrue' ? command.steps : 0, true); view.setBigUint64(3, amount, true)
   tx.setWitnessArgs(0, { inputType: ccc.hexFrom(commandBytes) })
   const frozen = tx.outputs.map((o, i) => `${ccc.hexFrom(o.toBytes())}:${tx.outputsData[i]}`)
+  if(options.fundMinimum && amount)await tx.completeInputsByCapacity(signer)
   await tx.completeFeeBy(signer, undefined, undefined, { maxFeeRate: 10_000 })
   const prepared = await signer.prepareTransaction(tx)
   if (frozen.some((value, i) => value !== `${ccc.hexFrom(prepared.outputs[i].toBytes())}:${prepared.outputsData[i]}`)) throw new Error('Fee completion changed a protected reserve output.')

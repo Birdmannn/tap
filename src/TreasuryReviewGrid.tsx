@@ -70,7 +70,7 @@ export default function TreasuryReviewGrid({ plan }: { plan: TreasuryPlan }) {
     },
   ]
   if (funding && plan.recipient) tiles.push(
-    { label: 'Recipient', value: plan.recipient.mode === 'node' ? 'My Fiber node' : 'Tap wallet', detail: plan.recipient.mode === 'node' ? 'Automatic delivery after salary is released. Routing fees are capped at 0.1% of the available balance; only the actual fee is charged.' : 'Tap holds released salary in its shared node and tracks your spending balance.', icon: Wallet, motion: 'slide' },
+    { label: 'Recipient', value: plan.recipient.mode === 'node' ? 'My Fiber node' : 'Tap wallet', detail: plan.recipient.mode === 'node' ? 'Automatic delivery of earned salary using Tap liquidity, including a smaller final payment. Tap covers routing fees up to 0.1%; treasury reimbursements happen in batches.' : 'Tap holds released salary in its shared node and tracks your spending balance.', icon: Wallet, motion: 'slide' },
     { label: 'Receiving node', value: plan.recipient.mode === 'node' ? plan.recipient.publicKey : 'Tap-operated shared node', detail: plan.recipient.mode === 'node' ? 'The full saved destination public key. Delivery requires a usable channel route.' : 'No separate user node is created.', icon: Network, motion: 'pulse' },
     { label: 'Deposit routes', value: 'On-chain or Fiber', detail: 'Fiber invoices are linked to this treasury. Paid invoices await on-chain funding; deposits do not become spendable salary immediately.', icon: ArrowDownToLine, motion: 'drop' },
   )

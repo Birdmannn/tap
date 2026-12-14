@@ -369,6 +369,39 @@ fn recipient_choice_is_validated_and_cannot_be_replaced() {
 }
 
 #[test]
+fn operator_capacity_can_cover_the_output_minimum_for_final_reimbursement() {
+    let mut c = Case::new();
+    let mut before = c.state.clone();
+    before.flow.credit = 4 * CKB;
+    before.flow.last_event = 100;
+    let after = before.claim(4 * CKB).unwrap();
+    let tx = c.transition(&before, &after, 3, 0, 4 * CKB, 160);
+    let donor = c.ctx.create_cell(
+        CellOutput::new_builder()
+            .capacity(100 * CKB)
+            .lock(c.owner.clone())
+            .build(),
+        Bytes::new(),
+    );
+    let payment = tx
+        .outputs()
+        .get(1)
+        .unwrap()
+        .as_builder()
+        .capacity(61 * CKB)
+        .build();
+    let tx = c.ctx.complete_tx(
+        tx.as_advanced_builder()
+            .input(CellInput::new_builder().previous_output(donor).build())
+            .set_outputs(vec![c.cell(&after), payment])
+            .build(),
+    );
+    assert!(c.verify(&tx));
+    assert_eq!(after.capacity().unwrap(), before.policy.floor);
+    assert_eq!(after.flow.released, 4 * CKB as u128);
+}
+
+#[test]
 fn a_large_steep_savings_batch_stays_within_the_vm_cycle_budget() {
     let mut c = Case::new();
     let mut before = c.funded();

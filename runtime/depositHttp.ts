@@ -27,11 +27,13 @@ export function depositHandler(fiber: FiberClient, deposits: TreasuryDeposits | 
         reply(200,{id:row.id,invoice:row.invoice,amount:row.amount,asset:'ckb',status:row.status});return
       }
       const create = path.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/deposit-invoices$/)
-      if (req.method !== 'POST' || !create) {reply(404,{error:'Unknown receive endpoint.'});return}
+      const cancel = path.match(/^\/v1\/deposit-invoices\/([a-zA-Z0-9_-]{16,80})\/cancel$/)
+      if (req.method !== 'POST' || (!create && !cancel)) {reply(404,{error:'Unknown receive endpoint.'});return}
       if (!deposits) {reply(503,{error:'Treasury invoice generation is not enabled yet.'});return}
       if (req.headers['content-type']?.split(';')[0] !== 'application/json') {reply(415,{error:'Use a JSON deposit request.'});return}
-      // This API only creates public payment requests, never sends a user's
-      // money or credits balances. Limit invoice issuance and exposure anyway.
+      // Issuing/cancelling requests never sends money or credits balances.
+      // Cancellation uses the creator's private, random request handle, not
+      // the invoice/payment hash shared with payers. Apply the same limits.
       const ip=req.socket.remoteAddress ?? 'local', now=Date.now()
       for (const [key,value] of rates) if (now-value.since>60_000) rates.delete(key)
       const rate=rates.get(ip) ?? {since:now,count:0};rate.count++;rates.set(ip,rate)
@@ -39,10 +41,11 @@ export function depositHandler(fiber: FiberClient, deposits: TreasuryDeposits | 
       let size=0, raw=''
       for await (const chunk of req) { size+=Buffer.byteLength(chunk);if(size>2048){reply(413,{error:'Deposit request is too large.'});return}raw+=chunk.toString() }
       const body=JSON.parse(raw) as {requestId:string;amount:string;asset:string}
+      if (cancel) { reply(200, await deposits.cancel(cancel[1])); return }
       if (body.asset !== 'ckb' || typeof body.amount !== 'string' || typeof body.requestId !== 'string' || !/^[1-9]\d{0,19}$/.test(body.amount) || !/^[a-zA-Z0-9_-]{16,80}$/.test(body.requestId)) {reply(400,{error:'Choose CKB and a valid deposit amount.'});return}
-      const active=deposits.ledger.db.prepare("SELECT id FROM treasury_deposits WHERE treasury=? AND status NOT IN ('funded','cancelled') AND id<>? LIMIT 1").get(create[1],body.requestId)
+      const active=deposits.ledger.db.prepare("SELECT id FROM treasury_deposits WHERE treasury=? AND status NOT IN ('funded','cancelled') AND id<>? LIMIT 1").get(create![1],body.requestId)
       if(active){reply(409,{error:'This treasury already has a deposit invoice pending. Finish that deposit first.'});return}
-      const result=await deposits.create(body.requestId,create[1],BigInt(body.amount))
+      const result=await deposits.create(body.requestId,create![1],BigInt(body.amount))
       reply(200,{...result,amount:body.amount,asset:'ckb'})
     } catch(error) {reply(400,{error:error instanceof Error ? error.message.slice(0,220) : 'The invoice request failed. Retry the same request.'})}
   }

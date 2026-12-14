@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText } from 'lucide-react'
+import AddressReveal from './AddressReveal'
 
-export default function TreasuryAddress({ address, preview = false, className = '', onReceive, receiveOpen = false }: { address: string; preview?: boolean; className?: string; onReceive?: () => void; receiveOpen?: boolean }) {
+export default function TreasuryAddress({ address, preview = false, className = '', onReceive, receiveOpen = false, animateOnMount = false }: { address: string; preview?: boolean; className?: string; onReceive?: () => void; receiveOpen?: boolean; animateOnMount?: boolean }) {
   const textRef = useRef<HTMLSpanElement>(null)
   const [display, setDisplay] = useState(address)
+  const [measured, setMeasured] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState(false)
   const copying = useRef(false)
@@ -21,8 +23,18 @@ export default function TreasuryAddress({ address, preview = false, className = 
       return probe.getBoundingClientRect().width
     }
     const measure = () => {
+      setMeasured(true)
       const styles = getComputedStyle(text)
-      probe.style.font = styles.font
+      // Non-default ligature settings can make computed `font` empty. Copy
+      // longhands so the probe never falls back to the body's smaller font.
+      probe.style.fontFamily = styles.fontFamily
+      probe.style.fontSize = styles.fontSize
+      probe.style.fontStyle = styles.fontStyle
+      probe.style.fontWeight = styles.fontWeight
+      probe.style.fontStretch = styles.fontStretch
+      probe.style.fontVariantCaps = styles.fontVariantCaps
+      probe.style.fontVariantLigatures = styles.fontVariantLigatures
+      probe.style.fontVariantNumeric = styles.fontVariantNumeric
       probe.style.letterSpacing = styles.letterSpacing
       probe.style.textTransform = styles.textTransform
       probe.style.fontKerning = styles.fontKerning
@@ -71,8 +83,10 @@ export default function TreasuryAddress({ address, preview = false, className = 
 
   return <div className={`treasury-address-cell${onReceive ? ' treasury-address-with-receive' : ''} ${className}`}>
     <span ref={textRef} className="wallet-treasury-address" aria-label={address} title={preview ? `preview only · ${address}` : address}>
-      <span className="treasury-address-prefix">{prefix}</span>
-      {truncated && <><span className="treasury-address-ellipsis">...</span><span className="treasury-address-tail">{address.slice(-6)}</span></>}
+      {animateOnMount ? <AddressReveal key={address} prefix={prefix} tail={truncated ? address.slice(-6) : undefined} ready={measured} /> : <>
+        <span className="treasury-address-prefix">{prefix}</span>
+        {truncated && <><span className="treasury-address-ellipsis">...</span><span className="treasury-address-tail">{address.slice(-6)}</span></>}
+      </>}
     </span>
     <button type="button" className={`treasury-address-copy${copied ? ' treasury-address-copied' : ''}`} aria-label={copied ? 'treasury address copied' : 'copy treasury address'} onClick={() => void copy()}>
       <span className="treasury-address-copy-icon" aria-hidden="true"><Copy strokeWidth={2.5} /></span>
