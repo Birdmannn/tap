@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import {ccc} from '@ckb-ccc/core'
 import {verifyOwnerIntent} from './auth.ts'
-import {FiberClient} from './fiber.ts'
+import {FiberClient,invoiceAllowsMPP} from './fiber.ts'
 import type {FiberPayment,FiberInvoice} from './fiber.ts'
 import type {TreasurySetup} from './treasurySetup.ts'
 import type {NodeBalances} from './nodeBalance.ts'
@@ -9,15 +9,23 @@ import type {SalaryAdvances} from './advanceService.ts'
 import {nodePublicKey} from '../src/treasuryRecipient.ts'
 import type {WalletPaymentInput,WalletPaymentIntent,WalletReceiveInvoice,WalletReceiveInfo,WalletTransfer} from '../src/walletTransfer.ts'
 import type {WalletIntake} from './walletIntake.ts'
+import type {PersonalNodeFunding} from './nodeFunding.ts'
 
 const maximum=(1n<<64n)-1n
 const money=(raw:string)=>{if(typeof raw!=='string'||!/^\d{1,20}$/.test(raw)||BigInt(raw)>maximum)throw new Error('Invalid CKB amount.');return BigInt(raw)}
 const reference=(id:string)=>`tap-wallet:${id}`
-type Row={id:string;owner:string;owner_address:string;source:string;kind:'invoice'|'keysend';destination:string;amount:string;max_fee:string;hash:string|null;fee:string|null;status:string}
+type Row={id:string;owner:string;owner_address:string;source:string;kind:'invoice'|'keysend';destination:string;amount:string;max_fee:string;hash:string|null;fee:string|null;status:string;failure_reason?:string}
+
+function paymentFailure(reason?:string|null){
+  if(/insufficient|liquidity|build route|route.*not found|no route/i.test(reason??''))return 'fiber could not find enough channel liquidity for this payment. your funds remain in your node.'
+  if(/expired|expiry/i.test(reason??''))return 'the fiber invoice expired before payment completed. your funds remain available.'
+  return 'the fiber payment failed. no funds were sent.'
+}
 
 export class WalletTransfers {
   private running=false
   intake?:WalletIntake
+  funding?:PersonalNodeFunding
   constructor(readonly setup:TreasurySetup,readonly balances:NodeBalances,readonly advances:SalaryAdvances,readonly origin:string){
     setup.ledger.db.exec('CREATE TABLE IF NOT EXISTS wallet_payment_intents(nonce TEXT PRIMARY KEY,message TEXT NOT NULL,expires INTEGER NOT NULL);')
   }
@@ -38,7 +46,8 @@ export class WalletTransfers {
     if(source!=='tap')await this.balances.balance(owner,source,token)
     const node=await this.node(source,owner),info=await node.call<{pubkey:string}>('node_info')
     const profile=this.setup.connections.find(c=>c.publicKey===source),enabled=source==='tap'||profile?.allowWalletOperations===true
-    return {source,publicKey:nodePublicKey(info.pubkey),onchainAddress:source==='tap'?(this.intake?await this.intake.address(owner):null):ccc.Address.fromScript(await node.fundingLock(),this.setup.client).toString(),canSend:enabled,canInvoice:enabled,keysend:source!=='tap',help:source==='tap'?'A unique invoice or your Tap deposit address identifies your account. On-chain deposits become spendable after six confirmations. Tap’s shared public key alone cannot identify your account.':'On-chain deposits fund your node’s on-chain wallet. They become Fiber spendable only after channel funding; receiving over Fiber requires inbound channel capacity.'}
+    const autoFunding=source!=='tap'?this.funding?.status(owner,source):undefined
+    return {source,publicKey:nodePublicKey(info.pubkey),onchainAddress:source==='tap'?(this.intake?await this.intake.address(owner):null):ccc.Address.fromScript(await node.fundingLock(),this.setup.client).toString(),canSend:enabled,canInvoice:enabled,keysend:source!=='tap',...(autoFunding?{autoFunding}:{}),help:source==='tap'?'A unique invoice or your Tap deposit address identifies your account. On-chain deposits become spendable after six confirmations. Tap’s shared public key alone cannot identify your account.':autoFunding?.enabled?`Confirmed on-chain funds above your ${profile?.autoFundingReserveCkb??'200'} CKB working reserve and 1 CKB fee buffer automatically fund channels with Tap. They become spendable when the channel is ready; channel reserves and network fees remain excluded. Receiving over Fiber requires inbound channel capacity.`:'On-chain deposits fund your node’s on-chain wallet. They become Fiber spendable only after channel funding; receiving over Fiber requires inbound channel capacity.'}
   }
   private async sharedAvailable(owner:string){
     await this.intake?.once(true)
@@ -48,11 +57,12 @@ export class WalletTransfers {
     for(const row of treasuries){await this.advances.balance(row.treasury as string,owner);available+=this.setup.ledger.balance(row.treasury as string,owner)}
     return {available,treasuries:treasuries.map(row=>row.treasury as string)}
   }
-  async quote(input:WalletPaymentInput,sharedWithdrawal=false){
+  async quote(input:WalletPaymentInput,sharedWithdrawal=false,multipartWithdrawal=false){
     const owner=await this.identity(input.owner),node=await this.node(input.source,owner,true),maxFee=money(input.maxFee)
-    let destination=input.destination.trim(),amount:bigint
+    let destination=input.destination.trim(),amount:bigint,parsed: FiberInvoice|undefined
     if(input.kind==='invoice'){
-      const parsed=await node.parse(destination),expiry=parsed.data.attrs.find(attr=>'expiry_time'in attr)?.expiry_time
+      parsed=await node.parse(destination)
+      const expiry=parsed.data.attrs.find(attr=>'expiry_time'in attr)?.expiry_time
       if(typeof expiry!=='string'||BigInt(parsed.data.timestamp)+BigInt(expiry)*1000n<=BigInt(Date.now()))throw new Error('This invoice has expired or has no explicit expiry.')
       amount=BigInt(parsed.amount!)
       if(this.setup.ledger.payment(parsed.data.payment_hash))throw new Error('This invoice is already reserved by another payment.')
@@ -61,6 +71,13 @@ export class WalletTransfers {
     if(amount<=0n||amount+maxFee>maximum)throw new Error('Enter a valid positive payment amount.')
     if(!(sharedWithdrawal&&input.source==='tap')&&await node.outboundCKB()<amount+maxFee)throw new Error('This node does not have enough ready outbound liquidity.')
     if(input.source==='tap'&&(await this.sharedAvailable(owner)).available<amount+maxFee)throw new Error('Insufficient spendable Tap wallet balance.')
+    if(multipartWithdrawal){
+      if(input.source==='tap'||!parsed||!invoiceAllowsMPP(parsed))throw new Error('This withdrawal requires a multipart Fiber invoice from Tap.')
+      try{
+        const preview=await node.send(destination,parsed.data.payment_hash,amount,maxFee,12,true)
+        if(preview.payment_hash!==parsed.data.payment_hash||preview.status==='Failed'||!/^0x[0-9a-f]+$/i.test(preview.fee)||BigInt(preview.fee)>maxFee)throw new Error('Multipart route does not match.')
+      }catch{throw new Error('No Fiber route can currently carry this withdrawal across your channels. No funds were sent. Try again when channel liquidity is available.')}
+    }
     const nonce=randomBytes(32).toString('hex'),expiresAt=Date.now()+300_000
     const intent:WalletPaymentIntent={protocol:'tap.wallet.payment.v1',network:'testnet',origin:this.origin,owner:input.owner,source:input.source,kind:input.kind,destination,amount:String(amount),maxFee:String(maxFee),nonce,expiresAt}
     const message=JSON.stringify(intent)
@@ -101,12 +118,21 @@ export class WalletTransfers {
     return this.dispatch(db.prepare('SELECT * FROM wallet_transfers WHERE id=?').get(nonce) as unknown as Row)
   }
   private view(row:Row):WalletTransfer{
-    const db=this.setup.ledger.db,withdrawal=db.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_withdrawals'").get()?db.prepare('SELECT status,tx_hash FROM wallet_withdrawals WHERE payment_id=?').get(row.id):undefined
+    const db=this.setup.ledger.db,withdrawal=db.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_withdrawals'").get()?db.prepare('SELECT status,tx_hash,broadcast_at FROM wallet_withdrawals WHERE payment_id=?').get(row.id):undefined
     const status=withdrawal&&row.status==='succeeded'&&withdrawal.status!=='done'?'onchain-pending':row.status
-    return {id:row.id,source:row.source,amount:row.amount,hash:row.hash,fee:row.fee,status,...(withdrawal?.tx_hash?{transactionHash:withdrawal.tx_hash as string}:{})}
+    const broadcast=withdrawal&&Number(withdrawal.broadcast_at)>0&&['pending','unknown','done'].includes(withdrawal.status as string)
+    return {id:row.id,source:row.source,amount:row.amount,hash:row.hash,fee:row.fee,status,...(withdrawal?{withdrawal:true}:{}),...(broadcast?{transactionHash:withdrawal.tx_hash as string}:{}),...(row.status==='failed'?{failureReason:row.failure_reason||'the fiber payment failed. no funds were sent.'}:{})}
   }
   private async dispatch(row:Row):Promise<WalletTransfer>{
-    if(['succeeded','failed'].includes(row.status))return this.view(row)
+    if(['succeeded','failed'].includes(row.status)){
+      // Older failed records retain their native hash. Recover the explanation
+      // without retrying the payment or reviving a cancelled withdrawal.
+      if(row.status==='failed'&&!row.failure_reason&&row.hash)try{
+        const node=await this.node(row.source,row.owner,true),result=await node.get(row.hash)
+        if(result.payment_hash===row.hash&&result.status==='Failed'&&BigInt(result.fee)===0n){row.failure_reason=paymentFailure(result.failed_error);this.setup.ledger.db.prepare('UPDATE wallet_transfers SET failure_reason=? WHERE id=?').run(row.failure_reason,row.id)}
+      }catch{/* A missing explanation never changes the settled failure. */}
+      return this.view(row)
+    }
     const {db}=this.setup.ledger
     if(row.source==='tap'&&row.status==='reserved')await this.sharedAvailable(row.owner)
     if(row.source==='tap'&&db.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_withdrawals'").get()&&db.prepare('SELECT 1 FROM wallet_withdrawals WHERE payment_id=?').get(row.id)){
@@ -117,9 +143,11 @@ export class WalletTransfers {
     }
     // Recheck node operator permission/identity before every side effect.
     const node=await this.node(row.source,row.owner,true)
+    const withdrawal=row.kind==='invoice'&&row.source!=='tap'&&db.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_withdrawals'").get()?db.prepare('SELECT 1 FROM wallet_withdrawals WHERE payment_id=?').get(row.id):undefined
+    const parts=row.status==='reserved'&&withdrawal&&invoiceAllowsMPP(await node.parse(row.destination))?12:1
     const acquired=db.prepare("UPDATE wallet_transfers SET status='submitting' WHERE id=? AND status='reserved'").run(row.id).changes
     try{
-      const result:FiberPayment|undefined=acquired?(row.kind==='invoice'?await node.send(row.destination,row.hash!,BigInt(row.amount),BigInt(row.max_fee)):await node.keysend(row.destination,reference(row.id),BigInt(row.amount),BigInt(row.max_fee))):row.hash?await node.get(row.hash):await node.findKeysend(reference(row.id))
+      const result:FiberPayment|undefined=acquired?(row.kind==='invoice'?await node.send(row.destination,row.hash!,BigInt(row.amount),BigInt(row.max_fee),parts):await node.keysend(row.destination,reference(row.id),BigInt(row.amount),BigInt(row.max_fee))):row.hash?await node.get(row.hash):await node.findKeysend(reference(row.id))
       if(!result||!/^0x[0-9a-f]{64}$/i.test(result.payment_hash)||(row.hash&&row.hash!==result.payment_hash)||!/^0x[0-9a-f]+$/i.test(result.fee)||BigInt(result.fee)>BigInt(row.max_fee))throw new Error('Uncertain payment result.')
       const status=['Success','Succeeded'].includes(result.status)?'succeeded':result.status==='Failed'?'failed':['Created','Inflight','InFlight'].includes(result.status)?'pending':'unknown'
       if(status==='unknown'||(status==='failed'&&BigInt(result.fee)!==0n))throw new Error('Uncertain payment fee/status.')
@@ -134,6 +162,7 @@ export class WalletTransfers {
           if(row.source==='tap'&&remaining>0n)throw new Error('Wallet fee allocation needs reconciliation.')
         }
         db.prepare("UPDATE wallet_transfers SET hash=?,fee=?,status=?,succeeded_at=CASE WHEN ?='succeeded' THEN ? ELSE 0 END WHERE id=? AND status NOT IN ('succeeded','failed')").run(result.payment_hash,String(BigInt(result.fee)),status,status,Date.now(),row.id)
+        if(status==='failed')db.prepare('UPDATE wallet_transfers SET failure_reason=? WHERE id=?').run(paymentFailure(result.failed_error),row.id)
         db.exec('COMMIT')
       }catch(error){db.exec('ROLLBACK');throw error}
     }catch{db.prepare("UPDATE wallet_transfers SET status='unknown' WHERE id=? AND status NOT IN ('succeeded','failed')").run(row.id)}

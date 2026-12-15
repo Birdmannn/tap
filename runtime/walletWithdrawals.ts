@@ -2,6 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {ccc} from '@ckb-ccc/core'
 import type {WalletTransfers} from './walletTransfers.ts'
 import type {WalletPaymentIntent} from '../src/walletTransfer.ts'
+import {invoiceAllowsMPP} from './fiber.ts'
 
 export class WalletWithdrawals {
   private running=false
@@ -46,10 +47,11 @@ export class WalletWithdrawals {
       if(signed.hash()!==tx.hash())throw new Error('Payout signer changed the prepared transaction.')
       db.prepare("UPDATE wallet_withdrawals SET raw=?,tx_hash=?,status='ready' WHERE id=?").run(signed.stringify(),signed.hash(),id);prepared=true
       // The on-chain obligation is durable before an invoice is exposed.
-      const invoice=await this.transfers.setup.fiber.receive(amount,'Tap on-chain withdrawal',preimage)
+      const invoice=await this.transfers.setup.fiber.receive(amount,'Tap on-chain withdrawal',preimage,source!=='tap')
       if(invoice.invoice.data.payment_hash!==hash||BigInt(invoice.invoice.amount??'0')!==amount||invoice.invoice.currency!=='Fibt'||invoice.invoice.data.attrs.some(attr=>'udt_script'in attr))throw new Error('Withdrawal invoice did not match the payout.')
       db.prepare('UPDATE wallet_withdrawals SET invoice=? WHERE id=?').run(invoice.invoice_address,id)
-      const quote=await this.transfers.quote({owner:ownerAddress,source,kind:'invoice',destination:invoice.invoice_address,maxFee:maxFeeText},source==='tap')
+      if(source!=='tap'&&!invoiceAllowsMPP(invoice.invoice))throw new Error('Tap did not create a multipart withdrawal invoice.')
+      const quote=await this.transfers.quote({owner:ownerAddress,source,kind:'invoice',destination:invoice.invoice_address,maxFee:maxFeeText},source==='tap',source!=='tap')
       const base=JSON.parse(quote.message) as WalletPaymentIntent
       if(base.amount!==amountText||base.destination!==invoice.invoice_address||base.source!==source||base.maxFee!==maxFeeText)throw new Error('Withdrawal payment quote does not match its on-chain obligation.')
       const message=JSON.stringify({...base,withdrawal:{id,address:address.toString(),amount:amountText,transactionHash:signed.hash(),networkFeePaidBy:'tap'}})
@@ -60,6 +62,12 @@ export class WalletWithdrawals {
       // Before invoice creation there is no possible incoming payment. After
       // ambiguous creation, retain the hash and reserved payout for recovery.
       db.prepare('UPDATE wallet_withdrawals SET status=?,error=? WHERE id=?').run(prepared?'ready':'cancelled',error instanceof Error?error.message:'withdrawal preparation failed',id)
+      // A route-preflight failure never exposes an approved payment. Free the
+      // reserved payout only after the node proves its invoice was cancelled.
+      if(prepared&&!db.prepare('SELECT payment_id FROM wallet_withdrawals WHERE id=?').get(id)?.payment_id)try{
+        const cancelled=await this.transfers.setup.fiber.call<{status:string}>('cancel_invoice',{payment_hash:hash})
+        if(cancelled.status==='Cancelled')db.prepare("UPDATE wallet_withdrawals SET status='cancelled' WHERE id=? AND payment_id IS NULL").run(id)
+      }catch{/* An uncertain/paid invoice retains the payout obligation. */}
       throw error
     }
   }

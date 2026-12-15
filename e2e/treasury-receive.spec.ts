@@ -8,7 +8,7 @@ for(const width of [1440,390]){
   test(`address file icon opens Fiber receive and restores the compact wallet at ${width}px`,async({page})=>{
     await page.setViewportSize({width,height:900})
     await page.route('https://fonts.googleapis.com/**',route=>route.abort())
-    await page.route('http://127.0.0.1:8229/v1/fiber',route=>route.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':'http://127.0.0.1:5173'},body:JSON.stringify({network:'testnet',nodePublicKey:publicKey,assets:[{id:'ckb',symbol:'CKB'}],depositsEnabled:true})}))
+    await page.route('http://127.0.0.1:8229/v1/fiber',route=>route.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':new URL(page.url()).origin},body:JSON.stringify({network:'testnet',nodePublicKey:publicKey,assets:[{id:'ckb',symbol:'CKB'}],depositsEnabled:true})}))
     await openTreasury(page,'Receive test')
     await page.mouse.click(2,300)
     const header=page.locator('.app-header')
@@ -26,7 +26,7 @@ for(const width of [1440,390]){
     await file.click()
     await expect(page.getByRole('region',{name:'Treasury Fiber receive',exact:true})).toBeVisible()
     await expect(page.getByLabel('Tap receiving node',{exact:true})).toHaveText(publicKey)
-    await expect(page.getByLabel('Token',{exact:true})).toHaveValue('ckb')
+    await expect(page.getByRole('combobox',{name:'Token',exact:true})).toHaveText('CKB · testnet')
     await page.getByLabel('Amount',{exact:true}).fill('1e2')
     await expect(page.getByLabel('Amount',{exact:true})).toHaveValue('')
     await page.getByLabel('Amount',{exact:true}).fill('100')
@@ -54,7 +54,7 @@ for(const width of [1440,390])test(`the displayed QR and clipboard contain the s
   let rejectReset=true,cancellations=0
   const creations:{id:string;amount:string}[]=[]
   await page.route('http://127.0.0.1:8229/v1/**',async route=>{
-    const request=route.request(),url=new URL(request.url()),headers={'Access-Control-Allow-Origin':'http://127.0.0.1:5173','Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
+    const request=route.request(),url=new URL(request.url()),headers={'Access-Control-Allow-Origin':new URL(page.url()).origin,'Access-Control-Allow-Headers':'Content-Type','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
     if(request.method()==='OPTIONS'){await route.fulfill({status:204,headers});return}
     if(url.pathname==='/v1/fiber'){
       await route.fulfill({headers,contentType:'application/json',body:JSON.stringify({network:'testnet',nodePublicKey:publicKey,assets:[{id:'ckb',symbol:'CKB'}],depositsEnabled:true})});return

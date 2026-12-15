@@ -60,7 +60,7 @@ async function main() {
     const liquidity=new LiquidityManager(setup,policy)
     if(command==='liquidity') {console.log(JSON.stringify({...await liquidity.inspect(),rebalancing:ledger.db.prepare('SELECT id,source,destination,amount,state,hash,fee,created_at,error FROM rebalance_jobs ORDER BY created_at DESC LIMIT 5').all()},(_,value)=>typeof value==='bigint'?String(value):value,2));return}
     if(command==='liquidity-once') {await liquidity.once(true);console.log(ledger.db.prepare('SELECT snapshot FROM liquidity_status WHERE id=1').get()?.snapshot);return}
-    if(command==='liquidity-retry'){await liquidity.retryFailed(process.argv[3]);console.log('Verified unfunded channel failure reconciled; funding budget retained.');return}
+    if(command==='liquidity-retry'){await liquidity.retryFailed(process.argv[3]);console.log('Verified unfunded channel failure reconciled; failure history retained.');return}
     if(command==='rebalance'){
       const {channels}=await fiber.call<{channels:import('./fiber.ts').FiberChannel[]}>('list_channels',{})
       const source=channels.find(c=>c.channel_id===process.argv[3]),destination=channels.find(c=>c.channel_id===process.argv[4]),raw=process.argv[5]

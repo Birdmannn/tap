@@ -86,6 +86,24 @@ test('an uncertain funding broadcast keeps its original signed bytes and is not 
     assert.equal(f.calls.filter(c=>c==='broadcast').length,1)
   }finally{f.ledger.close()}
 })
+test('a deposit submission lost during an outage is automatically rebroadcast as the same signed transaction',async()=>{
+ const f=await fixture(),id='deposit_request_retry_after_outage',amount=parseAmount('100')
+ try{
+  await f.deposits.create(id,f.treasury,amount);f.setStatus('Paid');f.loseFunding();await f.deposits.once()
+  const before=f.ledger.db.prepare('SELECT raw,tx_hash FROM treasury_deposits WHERE id=?').get(id)!
+  const client=f.deposits.signer.client,originalStatus=client.getTransactionNoCache
+  client.getTransactionNoCache=async()=>undefined
+  let retries=0
+  client.sendTransaction=async value=>{retries++;const signed=ccc.Transaction.from(value);assert.equal(signed.stringify(),before.raw);return signed.hash()}
+  await f.deposits.once();assert.equal(retries,0,'an outage does not cause an immediate duplicate request')
+  f.ledger.db.prepare('UPDATE transaction_attempts SET attempted_at=0').run()
+  await f.deposits.once();assert.equal(retries,1)
+  assert.deepEqual(f.ledger.db.prepare('SELECT raw,tx_hash FROM treasury_deposits WHERE id=?').get(id),before)
+  client.getTransactionNoCache=originalStatus;f.commit();await f.deposits.once()
+  assert.equal(f.ledger.db.prepare('SELECT status FROM treasury_deposits WHERE id=?').get(id)!.status,'funded')
+  assert.equal(f.ledger.balance(f.treasury,f.state.owner),0n,'funding a deposit is not a spendable salary credit')
+ }finally{f.ledger.close()}
+})
 test('expired invoices are cancelled on the node before allowing a replacement deposit invoice',async()=>{
   const f=await fixture(),amount=parseAmount('100')
   try{

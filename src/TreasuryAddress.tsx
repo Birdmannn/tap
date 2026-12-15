@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Copy, FileText } from 'lucide-react'
 import AddressReveal from './AddressReveal'
+import type {Wallet} from './wallet'
 
-export default function TreasuryAddress({ address, preview = false, className = '', onReceive, receiveOpen = false, animateOnMount = false }: { address: string; preview?: boolean; className?: string; onReceive?: () => void; receiveOpen?: boolean; animateOnMount?: boolean }) {
+export default function TreasuryAddress({ address, notify, preview = false, className = '', onReceive, receiveOpen = false, animateOnMount = false }: { address: string; notify:Wallet['notify']; preview?: boolean; className?: string; onReceive?: () => void; receiveOpen?: boolean; animateOnMount?: boolean }) {
   const textRef = useRef<HTMLSpanElement>(null)
   const [display, setDisplay] = useState(address)
   const [measured, setMeasured] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [error, setError] = useState(false)
   const copying = useRef(false)
 
   useLayoutEffect(() => {
@@ -72,9 +72,8 @@ export default function TreasuryAddress({ address, preview = false, className = 
   async function copy() {
     if (copying.current) return
     copying.current = true
-    setError(false)
     try { await navigator.clipboard.writeText(address); setCopied(true) }
-    catch { setCopied(false); setError(true) }
+    catch { setCopied(false); notify('copy failed. please try again.','error') }
     finally { copying.current = false }
   }
 
@@ -91,7 +90,6 @@ export default function TreasuryAddress({ address, preview = false, className = 
     <button type="button" className={`treasury-address-copy${copied ? ' treasury-address-copied' : ''}`} aria-label={copied ? 'treasury address copied' : 'copy treasury address'} onClick={() => void copy()}>
       <span className="treasury-address-copy-icon" aria-hidden="true"><Copy strokeWidth={2.5} /></span>
       <span className="treasury-address-check-icon" aria-hidden="true"><Check strokeWidth={2.5} /></span>
-      {error && <span className="treasury-address-copy-error" role="alert">copy failed. please try again.</span>}
     </button>
     {onReceive && <button type="button" className="treasury-address-invoice" aria-label="receive into this treasury with Fiber" title="fiber invoice" aria-controls="header-setup-slot" aria-expanded={receiveOpen} onClick={onReceive}><FileText strokeWidth={2.5} aria-hidden="true" /></button>}
     <span className="sr-only" role="status">{copied ? 'treasury address copied' : ''}</span>

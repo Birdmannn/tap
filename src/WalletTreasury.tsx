@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Activity, ArrowDown, ArrowUp, ClockFading, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, Settings2 } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, Check, ClockFading, Copy, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
@@ -8,6 +8,7 @@ import type {WalletRuntime} from './useWalletRuntime'
 import { formatLifetime } from './treasuryLifetime'
 import { activityLifetime,compactLifetime, paymentChange, ratePeriod, ckbValue } from './treasuryDisplay'
 import type {TreasuryActivity} from './treasuryActivity'
+import type {Wallet} from './wallet'
 
 // Original Lucide Pocket, absent from the installed package's exports.
 // https://github.com/lucide-icons/lucide/blob/0.468.0/icons/pocket.svg
@@ -67,16 +68,17 @@ export interface ListedTreasury {
   activity?: TreasuryActivity
 }
 
-export default function WalletTreasury({ treasury, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
+export default function WalletTreasury({ treasury, notify, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; notify:Wallet['notify']; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
   const { id, address, plan, preview, activity } = treasury
   const active = !preview && activity?.active === true
   const rate = BigInt(activity?.payment??'0')
   const period = ratePeriod(activity?.interval ?? plan.interval)
   const siphoned = activity?BigInt(activity.totalSiphoned):undefined
   const savingsChange = paymentChange(plan,activity?BigInt(activity.remainingSalary):undefined,activity?.phase==='salary'?rate:undefined)
-  const statusTooltip = !activity?'treasury activity is being read from the payment service.':active
+  const chainNote=activity?.chainUpdatedAt&&activity.updatedAt-activity.chainUpdatedAt>30_000?' chain details are from the last observed state while tap reconnects; successful payment totals continue updating.':''
+  const statusTooltip = (!activity?'treasury activity is being read from the payment service.':active
     ? `this treasury is active and pays ${formatAmount(rate)} CKB per ${period}.`
-    : 'this treasury is inactive. payments start after confirmed funding and the configured start conditions, and stop when its available funds are depleted.'
+    : 'this treasury is inactive. payments start after confirmed funding and the configured start conditions, and stop when its available funds are depleted.')+chainNote
   const totalDeposited=BigInt(activity?.totalDeposited??'0')
   const remainingShare = activity
     ? totalDeposited>0n?Number(BigInt(activity.remaining)*1_000_000n/totalDeposited)/1_000_000:0
@@ -95,7 +97,7 @@ export default function WalletTreasury({ treasury, onConfig, configOpen, onRecei
   const rewardsTooltip = activity?`this treasury has ${formatAmount(BigInt(activity.rewards))} CKB in rewards.`:'treasury rewards are being read from the payment service.'
 
   return <li data-treasury-id={id} className="wallet-treasury-grid" aria-busy={!activity} aria-label={`Treasury ${plan.name}`}>
-    <TreasuryAddress animateOnMount className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
+    <TreasuryAddress notify={notify} animateOnMount className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
     <div className="wallet-treasury-identity">
       <h2 className="wallet-treasury-name">{plan.name}</h2>
       <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Ckb amount={rate} period={period} /> : undefined} tooltip={statusTooltip} /></div>
@@ -114,12 +116,27 @@ export default function WalletTreasury({ treasury, onConfig, configOpen, onRecei
 }
 
 export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend,onReceive }: { runtime?:WalletRuntime; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onReceive?:()=>void }) {
+  const [copiedNode, setCopiedNode] = useState('')
+  useEffect(() => {
+    if (!copiedNode) return
+    const timer = setTimeout(() => setCopiedNode(''), 2000)
+    return () => clearTimeout(timer)
+  }, [copiedNode])
+  async function copyNode() {
+    if (!runtime?.personal) return
+    const key = runtime.source
+    try {
+      await navigator.clipboard.writeText(key)
+      setCopiedNode(key)
+      runtime.notify('node public key copied')
+    } catch { runtime.notify('copy failed', 'error') }
+  }
   const nodePrompt = 'connect your node to read its spendable balance'
   const problem = runtime?.problem.toLowerCase() ?? ''
   const connectionPrompt = problem.trim().replace(/[.!?]+$/, '') === nodePrompt
   const nodeDisconnected = runtime?.personal && (!runtime.readAuthorized || connectionPrompt)
   const showConnect = runtime?.personal && !runtime.readAuthorized
-  const balanceTooltip = nodeDisconnected ? 'use the link icon to approve balance access in joyid.' : problem ? `${runtime?.balance ? 'the last received balance is shown. ' : ''}${problem}` : runtime?.personal ? 'your node’s spendable CKB across all ready channels, excluding locked and outgoing pending funds. updated about once per second.' : 'earned CKB available in your Tap wallet. unreleased treasury funds are excluded.'
+  const balanceTooltip = nodeDisconnected ? 'use the link icon to approve balance access in joyid.' : runtime?.personal ? 'your node’s spendable CKB across all ready channels, excluding locked and outgoing pending funds. the last received balance is kept while tap reconnects.' : 'earned CKB available in your Tap wallet. unreleased treasury funds are excluded.'
   return <section className="wallet-spendable" aria-label="Total spendable balance">
     <span className="wallet-spendable-label">total spendable balance</span>
     <div className="wallet-spendable-row">
@@ -130,9 +147,8 @@ export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend
         <button type="button" className="header-mark header-icon" aria-label="receive" title="receive" aria-disabled={!onReceive} onClick={onReceive}><ArrowDown strokeWidth={2.5} aria-hidden="true" /></button>
       </div>
     </div>
-    {runtime&&(runtime.sources.length>1||!runtime.personal||nodeDisconnected||Boolean(problem&&!connectionPrompt))&&<div className="wallet-balance-source">
-      {runtime.sources.length>1?<><label>balance source<select aria-label="Balance source" value={runtime.source} onChange={event=>runtime.selectSource(event.target.value)}>{runtime.sources.map(source=><option key={source} value={source}>{source==='tap'?'Tap wallet':`your node · ${source.slice(0,10)}…${source.slice(-6)}`}</option>)}</select></label>{nodeDisconnected&&<span>{nodePrompt}</span>}</>:nodeDisconnected?<span>{nodePrompt}</span>:!runtime.personal?<span>Tap wallet</span>:null}
-      {problem&&!connectionPrompt&&<p className="flow-help" role="status">{problem}</p>}
+    {runtime&&(runtime.sources.length>1||!runtime.personal||nodeDisconnected)&&<div className="wallet-balance-source">
+      {runtime.sources.length>1?<><div className="wallet-balance-picker"><label>balance source<select aria-label="Balance source" value={runtime.source} onChange={event=>runtime.selectSource(event.target.value)}>{runtime.sources.map(source=><option key={source} value={source}>{source==='tap'?'Tap wallet':`your node · ${source.slice(0,10)}…${source.slice(-6)}`}</option>)}</select></label>{runtime.personal&&<button type="button" className="wallet-node-copy" aria-label="copy node public key" title="copy node public key" onClick={()=>void copyNode()}>{copiedNode===runtime.source?<Check strokeWidth={2.5} aria-hidden="true"/>:<Copy strokeWidth={2.5} aria-hidden="true"/>}</button>}</div>{nodeDisconnected&&<span>{nodePrompt}</span>}</>:nodeDisconnected?<span>{nodePrompt}</span>:!runtime.personal?<span>Tap wallet</span>:null}
     </div>}
   </section>
 }

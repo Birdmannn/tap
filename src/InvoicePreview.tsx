@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react'
 import QRCode from 'qrcode'
 import type { Wallet } from './wallet'
 import type { ReactNode } from 'react'
+import {useHeaderErrors} from './useHeaderErrors'
 
 export default function InvoicePreview({ value, label, notify, action }: { value: string; label: string; notify: Wallet['notify']; action?: ReactNode }) {
   const id = useId()
@@ -24,6 +25,7 @@ export default function InvoicePreview({ value, label, notify, action }: { value
       return { size: modules.size + 8, path }
     } catch { return undefined }
   }, [value])
+  useHeaderErrors([!qr?'qr code unavailable. copy the invoice text to pay.':''],notify,value)
   useLayoutEffect(() => {
     const box = qrBox.current
     if (!box || !qr) return
@@ -61,7 +63,7 @@ export default function InvoicePreview({ value, label, notify, action }: { value
         {qr ? <svg viewBox={`0 0 ${qr.size} ${qr.size}`} style={{ width: qrPixels, height: qrPixels }} role="img" aria-label="Scannable Fiber invoice" shapeRendering="crispEdges">
           <path fill="#000" d={`M0 0h${qr.size}v${qr.size}H0z`} />
           <path fill="#fff" d={qr.path} />
-        </svg> : <p className="flow-help" role="status">qr code unavailable. copy the invoice to pay.</p>}
+        </svg> : <p className="flow-help">copy the invoice text to pay.</p>}
       </div>
     </div>
   </>

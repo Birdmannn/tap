@@ -14,10 +14,19 @@ function endpoint() {
 }
 async function request<T>(path: string, signal?: AbortSignal, body?: unknown, token?:string): Promise<T> {
   const timeout=AbortSignal.timeout(body ? 30_000 : 15_000)
-  const response = await fetch(`${endpoint()}${path}`, { method: body ? 'POST' : 'GET', redirect: 'error', credentials: 'omit', signal:signal ? AbortSignal.any([signal,timeout]) : timeout, headers: {...(body ? { 'Content-Type':'application/json' } : {}),...(token?{Authorization:`Bearer ${token}`}:{})}, ...(body ? { body:JSON.stringify(body) } : {}) })
-  const result = await response.json()
-  if (!response.ok) throw new TapApiError(typeof result.error === 'string' ? result.error : 'The Tap wallet service is unavailable.',response.status)
-  return result as T
+  const timeoutMessage=body?'the request timed out. check the saved request before trying again.':'the wallet service took too long to respond. tap will retry automatically.'
+  try{
+    const response = await fetch(`${endpoint()}${path}`, { method: body ? 'POST' : 'GET', redirect: 'error', credentials: 'omit', signal:signal ? AbortSignal.any([signal,timeout]) : timeout, headers: {...(body ? { 'Content-Type':'application/json' } : {}),...(token?{Authorization:`Bearer ${token}`}:{})}, ...(body ? { body:JSON.stringify(body) } : {}) })
+    const result = await response.json()
+    if (!response.ok){
+      const message=typeof result.error==='string'?result.error:'The Tap wallet service is unavailable.'
+      throw new TapApiError(/timeout|timed out/i.test(message)?timeoutMessage:message,response.status)
+    }
+    return result as T
+  }catch(error){
+    if(!signal?.aborted&&timeout.aborted)throw new Error(timeoutMessage)
+    throw error
+  }
 }
 export function receiveInfo(signal?: AbortSignal) { return request<FiberReceiveInfo>('/v1/fiber', signal) }
 export function createDepositInvoice(treasury: string, id: string, amount: string, signal?: AbortSignal) { return request<DepositInvoice>(`/v1/treasuries/${treasury}/deposit-invoices`, signal, { requestId:id, amount, asset:'ckb' }) }
@@ -40,7 +49,7 @@ export function connectNodeRead(nonce:string,signature:unknown,signal?:AbortSign
 export function revokeNodeRead(token:string){return request<{revoked:boolean}>('/v1/node-balance/revoke',AbortSignal.timeout(3000),{},token)}
 
 export function walletSetups(owner:string,signal?:AbortSignal){return request<{setups:TreasurySetupStatus[]}>(`/v1/wallet/setups?owner=${encodeURIComponent(owner)}`,signal)}
-export function walletTreasuries(owner:string,signal?:AbortSignal){return request<{activities:import('./treasuryActivity').TreasuryActivity[]}>(`/v1/wallet/treasuries?owner=${encodeURIComponent(owner)}`,signal)}
+export function walletTreasuries(owner:string,signal?:AbortSignal){return request<{activities:import('./treasuryActivity').TreasuryActivity[];warning?:string}>(`/v1/wallet/treasuries?owner=${encodeURIComponent(owner)}`,signal)}
 export function walletReceiveInfo(owner:string,source:string,token?:string,signal?:AbortSignal){return request<import('./walletTransfer').WalletReceiveInfo>(`/v1/wallet/receive?owner=${encodeURIComponent(owner)}&source=${encodeURIComponent(source)}`,signal,undefined,token)}
 export function walletReceiveInvoice(owner:string,source:string,id:string,amount:string,token?:string){return request<import('./walletTransfer').WalletReceiveInvoice>('/v1/wallet/receive',undefined,{owner,source,id,amount},token)}
 export function walletInvoiceStatus(id:string,signal?:AbortSignal){return request<import('./walletTransfer').WalletReceiveInvoice>(`/v1/wallet/invoices/${id}`,signal)}

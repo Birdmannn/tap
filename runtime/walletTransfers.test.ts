@@ -14,7 +14,8 @@ import {WalletWithdrawals} from './walletWithdrawals.ts'
 
 const key='0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',target='0x0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',hash=`0x${'33'.repeat(32)}` as ccc.Hex,ckb=ccc.fixedPointFrom
 async function fixture(t:Parameters<Parameters<typeof test>[1]>[0]){
-  let sends=0,lost=false,paid=false,failed=false,wrongInvoice=false
+  let sends=0,lost=false,paid=false,failed=false,wrongInvoice=false,fragmented=false,noRoute=false
+  const sendRequests:{max_parts:string;dry_run?:boolean;amount:string}[]=[]
   const invoices=new Map<string,{invoice_address:string;invoice:{currency:string;amount:string;data:{payment_hash:string;timestamp:string;attrs:Record<string,unknown>[]}};status:string}>()
   const payments=new Map<string,{payment_hash:string;status:string;fee:string;custom_records?:Record<string,string>}>()
   const server=createServer((req,res)=>{void(async()=>{
@@ -22,10 +23,10 @@ async function fixture(t:Parameters<Parameters<typeof test>[1]>[0]){
     const {id,method,params}=JSON.parse(raw),p=params[0];let result:unknown
     try{
       if(method==='node_info')result={pubkey:key.slice(2),chain_hash:hash,default_funding_lock_script:{code_hash:hash,hash_type:'type',args:'0x'}}
-      else if(method==='list_channels')result={channels:[{channel_id:hash,state:{state_name:'ChannelReady'},enabled:true,local_balance:ccc.numToHex(ckb('10000')),offered_tlc_balance:'0x0'}]}
+      else if(method==='list_channels')result={channels:Array.from({length:fragmented?3:1},(_,index)=>({channel_id:`0x${String(index+1).padStart(64,'0')}`,state:{state_name:'ChannelReady'},enabled:true,local_balance:ccc.numToHex(ckb(fragmented?'2000':'10000')),offered_tlc_balance:'0x0'}))}
       else if(method==='new_invoice'){
         const paymentHash=ccc.hashCkb(p.payment_preimage)
-        result={invoice_address:`fibt1${paymentHash.slice(2)}`,invoice:{currency:'Fibt',amount:wrongInvoice?'0x1':p.amount,data:{payment_hash:paymentHash,timestamp:ccc.numToHex(Date.now()),attrs:[{expiry_time:'0xe10'}]}},status:'Open'}
+        result={invoice_address:`fibt1${paymentHash.slice(2)}`,invoice:{currency:'Fibt',amount:wrongInvoice?'0x1':p.amount,data:{payment_hash:paymentHash,timestamp:ccc.numToHex(Date.now()),attrs:[{expiry_time:'0xe10'},...(p.allow_mpp?[{feature:['BASIC_MPP_OPTIONAL']},{payment_secret:`0x${'66'.repeat(32)}`}]:[])]}},status:'Open'}
         invoices.set(paymentHash,result as ReturnType<typeof invoices.get> extends infer R?Exclude<R,undefined>:never)
       }else if(method==='get_invoice'||method==='cancel_invoice'){
         const invoice=invoices.get(p.payment_hash);if(!invoice)throw new Error('missing')
@@ -34,9 +35,12 @@ async function fixture(t:Parameters<Parameters<typeof test>[1]>[0]){
         result=invoice
       }else if(method==='parse_invoice')result={invoice:[...invoices.values()].find(value=>value.invoice_address===p.invoice)?.invoice??{currency:'Fibt',amount:ccc.numToHex(ckb('5')),data:{payment_hash:hash,timestamp:ccc.numToHex(Date.now()),attrs:[{expiry_time:'0xe10'}]}}}
       else if(method==='send_payment'){
+        sendRequests.push({max_parts:p.max_parts,dry_run:p.dry_run,amount:p.amount})
+        if(p.dry_run){result={payment_hash:p.payment_hash,status:noRoute?'Failed':'Created',fee:'0x0'};res.end(JSON.stringify({jsonrpc:'2.0',id,result}));return}
+        if(fragmented&&BigInt(p.amount)>ckb('2000'))assert.equal(p.max_parts,'0xc','a large withdrawal must use multiple channels')
         sends++
         const paymentHash=p.keysend?`0x${String(sends).padStart(64,'0')}`:p.payment_hash
-        result={payment_hash:paymentHash,status:failed?'Failed':'Success',fee:'0x0',custom_records:p.custom_records};payments.set(paymentHash,result as typeof payments extends Map<string,infer V>?V:never)
+        result={payment_hash:paymentHash,status:failed?'Failed':'Success',fee:'0x0',custom_records:p.custom_records,...(failed?{failed_error:'Failed to build route, Insufficient balance'}:{})};payments.set(paymentHash,result as typeof payments extends Map<string,infer V>?V:never)
         if(lost){res.destroy();return}
       }else if(method==='get_payment'){result=payments.get(p.payment_hash);if(!result)throw new Error('not found')}
       else if(method==='list_payments')result={payments:[...payments.values()]}
@@ -60,7 +64,7 @@ async function fixture(t:Parameters<Parameters<typeof test>[1]>[0]){
   const credit=async(amount='20')=>{
     const invoice=await service.createInvoice(identity.address,'tap','shared-invoice-123456',String(ckb(amount)),'');paid=true;await service.invoiceStatus(invoice.id);return invoice
   }
-  return {ledger,client,setup,service,balances,owner,address:identity.address,key,sign,quote,pay,credit,get sends(){return sends},lost:()=>{lost=true},paid:()=>{paid=true},fail:()=>{failed=true},wrongInvoice:()=>{wrongInvoice=true}}
+  return {ledger,client,setup,service,balances,owner,address:identity.address,key,sign,quote,pay,credit,sendRequests,get sends(){return sends},lost:()=>{lost=true},paid:()=>{paid=true},fail:()=>{failed=true},wrongInvoice:()=>{wrongInvoice=true},fragment:()=>{fragmented=true},noRoute:()=>{noRoute=true}}
 }
 
 test('unique shared invoices credit the exact owner only once and never credit salary treasuries',async t=>{
@@ -162,6 +166,46 @@ test('personal withdrawal sends Fiber to Tap once and keeps the exact payout obl
   await f.withdrawals.once();assert.equal(f.broadcasts,1)
   assert.equal(f.ledger.db.prepare('SELECT raw FROM wallet_withdrawals').get()!.raw,saved.raw)
   f.commit();await f.withdrawals.once();assert.equal((await f.pay(quote)).status,'succeeded');assert.equal(f.sends,1)
+})
+
+test('5000 CKB personal withdrawal combines channel balances and pays on-chain only after Tap receives the full invoice',async t=>{
+ const f=await payoutFixture(t);f.fragment()
+ const quote=await f.withdrawals.quote(f.address,f.key,f.address,String(ckb('5000')),String(ckb('200')))
+ assert.equal(f.sends,0,'a route preview cannot transfer user funds')
+ assert.equal(f.sendRequests[0].max_parts,'0xc');assert.equal(f.sendRequests[0].dry_run,true)
+ const paid=await f.pay(quote)
+ assert.equal(paid.status,'onchain-pending');assert.equal(paid.withdrawal,true)
+ assert.equal(paid.transactionHash,undefined,'a signed but unbroadcast payout is not a transaction in progress')
+ assert.equal(f.sends,1);assert.equal(f.sendRequests.at(-1)!.max_parts,'0xc')
+ await f.withdrawals.once();assert.equal(f.broadcasts,0,'sender success cannot replace Tap confirming receipt of the full invoice')
+ f.paid();await f.withdrawals.once();assert.equal(f.broadcasts,1)
+ assert.equal(f.sent!.outputs[0].capacity,ckb('5000'))
+ f.commit();await f.withdrawals.once()
+ const final=await f.pay(quote);assert.equal(final.status,'succeeded');assert.equal(final.transactionHash,f.sent!.hash())
+})
+test('multipart route failure stops before approval and releases only a confirmed cancelled quote',async t=>{
+ const f=await payoutFixture(t);f.fragment();f.noRoute()
+ await assert.rejects(f.withdrawals.quote(f.address,f.key,f.address,String(ckb('5000')),'0'),/No Fiber route/)
+ assert.equal(f.sends,0);assert.equal(f.broadcasts,0)
+ assert.equal(f.ledger.db.prepare('SELECT status FROM wallet_withdrawals').get()!.status,'cancelled')
+})
+test('failed withdrawal reports a useful error and hides its unbroadcast payout hash',async t=>{
+ const f=await payoutFixture(t),quote=await f.withdrawals.quote(f.address,f.key,f.address,String(ckb('100')),'0');f.fail()
+ const failed=await f.pay(quote)
+ assert.equal(failed.status,'failed');assert.equal(failed.fee,'0')
+ assert.match(failed.failureReason!,/channel liquidity/);assert.equal(failed.transactionHash,undefined)
+ f.ledger.db.prepare("UPDATE wallet_transfers SET failure_reason='' WHERE id=?").run(quote.nonce)
+ const restored=await f.pay(quote)
+ assert.match(restored.failureReason!,/channel liquidity/);assert.equal(f.sends,1,'recovering a failure explanation cannot send another payment')
+ assert.equal(f.broadcasts,0)
+})
+test('a lost multipart payment reply recovers the original hash without sending a second payment',async t=>{
+ const f=await payoutFixture(t);f.fragment()
+ const quote=await f.withdrawals.quote(f.address,f.key,f.address,String(ckb('5000')),'0');f.lost()
+ const first=await f.pay(quote);assert.equal(first.status,'unknown');assert.equal(first.transactionHash,undefined)
+ await f.service.once()
+ const next=await f.pay(quote);assert.equal(next.status,'onchain-pending');assert.equal(f.sends,1)
+ f.paid();await f.withdrawals.once();assert.equal(f.broadcasts,1)
 })
 test('unfunded configuration and output dust are rejected before the user can pay; expired quotes cannot debit after cancellation',async t=>{
   const f=await payoutFixture(t)

@@ -4,6 +4,9 @@ export interface FiberPayment { payment_hash: string; status: 'Created' | 'Infli
 export interface FiberInvoice { currency: string; amount?: string | null; data: { payment_hash: string; timestamp: string; attrs: Record<string, unknown>[] } }
 export interface FiberChannel {channel_id:string;pubkey:string;state:{state_name:string;state_flags?:string};enabled:boolean;local_balance:string;offered_tlc_balance:string;remote_balance?:string;received_tlc_balance?:string;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;created_at?:string;channel_outpoint?:string|null;failure_detail?:string|null}
 export interface FiberRouterHop {target:string;channel_outpoint:string;amount_received:string;incoming_tlc_expiry:string}
+export function invoiceAllowsMPP(invoice:FiberInvoice){
+  return invoice.data.attrs.some(attr=>Array.isArray(attr.feature)&&attr.feature.some(value=>value==='BASIC_MPP_OPTIONAL'||value==='BASIC_MPP_REQUIRED'))&&invoice.data.attrs.some(attr=>typeof attr.payment_secret==='string'&&/^0x[0-9a-f]{64}$/i.test(attr.payment_secret))
+}
 export function channelSpendable(channel:FiberChannel){
   if(channel.state.state_name!=='ChannelReady'||!channel.enabled||channel.funding_udt_type_script||(channel.is_one_way&&channel.is_acceptor))return 0n
   const balance=BigInt(channel.local_balance)-BigInt(channel.offered_tlc_balance)
@@ -43,8 +46,9 @@ export class FiberClient {
     if (parsed.currency !== 'Fibt' || !/^0x[0-9a-f]{64}$/i.test(parsed.data?.payment_hash) || !/^0x[0-9a-f]+$/i.test(parsed.amount ?? '') || BigInt(parsed.amount!) <= 0n || parsed.data.attrs.some(attr => 'udt_script' in attr)) throw new Error('A fixed-amount, plain-CKB testnet invoice is required.')
     return parsed
   }
-  send(invoice: string, hash: string, amount: bigint, maxFee: bigint) {
-    return this.call<FiberPayment>('send_payment', { invoice, payment_hash: hash, amount: ccc.numToHex(amount), max_fee_amount: ccc.numToHex(maxFee), max_parts: '0x1' })
+  send(invoice: string, hash: string, amount: bigint, maxFee: bigint,maxParts=1,dryRun=false) {
+    if(!Number.isInteger(maxParts)||maxParts<1||maxParts>12)throw new Error('Use between one and twelve invoice payment parts.')
+    return this.call<FiberPayment>('send_payment', { invoice, payment_hash: hash, amount: ccc.numToHex(amount), max_fee_amount: ccc.numToHex(maxFee), max_parts: ccc.numToHex(maxParts),...(dryRun?{dry_run:true}:{}) })
   }
   get(hash: string) { return this.call<FiberPayment>('get_payment', { payment_hash: hash }) }
   async outboundCKB() {
@@ -71,8 +75,8 @@ export class FiberClient {
     throw new Error('Fiber payment recovery scan limit reached; reconcile manually.')
   }
   invoice(hash: string) { return this.call<{ invoice_address: string; invoice: FiberInvoice; status: string }>('get_invoice', { payment_hash: hash }) }
-  receive(amount: bigint, description: string, preimage?: string) {
+  receive(amount: bigint, description: string, preimage?: string,allowMpp=false) {
     if (amount <= 0n || amount > (1n << 64n) - 1n || description.length > 200) throw new Error('Invalid invoice request.')
-    return this.call<{ invoice_address: string; invoice: FiberInvoice }>('new_invoice', { amount: ccc.numToHex(amount), currency: 'Fibt', description, expiry: '0xe10', ...(preimage ? { payment_preimage: preimage } : {}) })
+    return this.call<{ invoice_address: string; invoice: FiberInvoice }>('new_invoice', { amount: ccc.numToHex(amount), currency: 'Fibt', description, expiry: '0xe10', ...(preimage ? { payment_preimage: preimage } : {}),...(allowMpp?{allow_mpp:true}:{}) })
   }
 }

@@ -11,6 +11,7 @@ import type { VerifiedEarnings } from './earnings.ts'
 import { initialReserve,transitionReserve,encodeReserve,reserveScripts,reserveCapacity } from '../src/enforcedTreasury.ts'
 import { parseAmount } from '../src/treasury.ts'
 import type { FundingPlan } from '../src/treasury.ts'
+import {salaryCapacity} from './salaryCapacity.ts'
 
 const ckb=parseAmount, publicKey='0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 const owner=`0x${'11'.repeat(32)}` as ccc.Hex, hash=`0x${'22'.repeat(32)}` as ccc.Hex
@@ -89,6 +90,40 @@ test('large earned backlogs are paid in bounded batches instead of stalling abov
   assert.ok(BigInt(resumed.amount as string)>ckb('900'))
   assert.notEqual(resumed.id,next.id)
  }finally{ledger.close()}
+})
+
+test('fixed salary batches preserve installments and recover an exact final remainder after channel replenishment',async()=>{
+ const ledger=new PaymentLedger(':memory:',ckb('10000')),f=node(),recipient={mode:'node' as const,publicKey}
+ try{
+  ledger.observe(proof(ckb('1000'),0n,recipient))
+  const batch=ledger.reserveEarnedSalary('t','a',salaryCapacity(ckb('999')),ckb('10'))
+  assert.equal(batch.amount,String(ckb('990')))
+  await ledger.dispatchSalary(f.fiber,batch.id as string)
+  assert.throws(()=>ledger.reserveEarnedSalary('t','a',salaryCapacity(ckb('9')),ckb('10')),/liquidity limit/)
+  assert.equal(ledger.balance('t','a'),ckb('10'))
+  const restored=ledger.reserveEarnedSalary('t','a',salaryCapacity(ckb('1000')),ckb('10'))
+  assert.equal(restored.amount,String(ckb('10')))
+  await ledger.dispatchSalary(f.fiber,restored.id as string)
+  ledger.observe(proof(ckb('1004'),0n,recipient))
+  const final=ledger.reserveEarnedSalary('t','a',salaryCapacity(ckb('5')),ckb('10'))
+  assert.equal(final.amount,String(ckb('4')),'the final treasury remainder is not rounded away')
+  await ledger.dispatchSalary(f.fiber,final.id as string)
+  ledger.observe(proof(ckb('1004')+3n,0n,recipient))
+  const dust=ledger.reserveEarnedSalary('t','a',salaryCapacity(3n),ckb('10'))
+  assert.equal(dust.amount,'3','existing shannon remainders remain payable exactly')
+  await ledger.dispatchSalary(f.fiber,dust.id as string)
+  assert.equal(ledger.balance('t','a'),0n)
+ }finally{ledger.close()}
+})
+
+test('salary fee capacity is maximal and never leaves shannons because of a rounding approximation',()=>{
+ for(let budget=0n;budget<=10010n;budget++){
+  const amount=salaryCapacity(budget)
+  assert.ok(amount+amount/1000n<=budget)
+  assert.ok(amount+1n+(amount+1n)/1000n>budget)
+ }
+ assert.equal(salaryCapacity(1n),1n)
+ assert.equal(salaryCapacity(3n),3n)
 })
 test('advance cap and owner boundaries survive concurrent database connections and restart',()=>{
  const dir=mkdtempSync(join(tmpdir(),'tap-advances-')),file=join(dir,'ledger.sqlite'),a=new PaymentLedger(file,ckb('5')),b=new PaymentLedger(file,ckb('5'))

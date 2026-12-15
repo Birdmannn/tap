@@ -6,6 +6,7 @@ import type { TreasuryRecipient } from '../src/treasuryRecipient.ts'
 export interface VerifiedEarnings {
   treasury: string; owner: string; entitled: bigint; released: bigint
   recipient: TreasuryRecipient; anchor: string; blockHash: string; chainTime: bigint
+  paymentUnit?: bigint
 }
 
 // Normal-plan top-ups cannot reduce earned income, so projecting an older
@@ -45,7 +46,7 @@ export async function verifyEarnings(client: ccc.Client, deployment: ReserveDepl
     if (tip.number-header.number >= 5n) {
       const now = await chainMedianTime(client)
       if (now < state.flow.lastEvent) throw new Error('Chain time moved behind the confirmed earning state.')
-      return {treasury:type.hash(),owner:state.owner,entitled:projectEarnings(state,now).entitled,released:state.flow.released,recipient:state.plan.recipient ?? {mode:'tap'},anchor:`${cell.outPoint.txHash}:${cell.outPoint.index}`,blockHash:tx.blockHash,chainTime:now}
+      return {treasury:type.hash(),owner:state.owner,entitled:projectEarnings(state,now).entitled,released:state.flow.released,recipient:state.plan.recipient ?? {mode:'tap'},anchor:`${cell.outPoint.txHash}:${cell.outPoint.index}`,blockHash:tx.blockHash,chainTime:now,paymentUnit:state.flow.funded&&!state.plan.savings?BigInt(state.plan.payment):1n}
     }
     const inputs = await Promise.all(tx.transaction.inputs.map(input=>client.getCell(input.previousOutput)))
     const previous = inputs.filter((input):input is ccc.Cell=>Boolean(input?.cellOutput.type?.eq(type)))

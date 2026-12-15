@@ -11,6 +11,8 @@ import TreasuryReceive from './TreasuryReceive'
 import WalletSend from './WalletSend'
 import WalletReceive from './WalletReceive'
 import {useWalletRuntime} from './useWalletRuntime'
+import {useHeaderErrors} from './useHeaderErrors'
+import {treasurySetupError} from './treasurySetupStatus'
 
 interface WorkspaceProps {
   wallet: Wallet; pathname: string; setupTarget: HTMLDivElement | null; onNavigate: (path: AppPath) => void
@@ -34,6 +36,12 @@ function ChainWorkspace(props: WorkspaceProps) {
 function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: WorkspaceProps & { treasury: TreasuryManager }) {
   const draft = useTreasuryDraft()
   const runtime=useWalletRuntime(wallet,treasury.accounts)
+  const needsNode=runtime.problem.toLowerCase().replace(/[.!?]+$/,'')==='connect your node to read its spendable balance'
+  useHeaderErrors([
+    needsNode?'':runtime.problem,runtime.activityError,runtime.setupError,
+    treasury.storageError?'saved transaction status could not be read. check browser storage before submitting another transaction.':'',
+    ...Object.values(runtime.setups).map(treasurySetupError),
+  ],wallet.notify,`${wallet.address}:${runtime.source}`)
   const { registerSuspension, reset } = draft
   const scrollOffset = useRef(0)
   const configOrigin = useRef<{ id: string; y: number; view: 'settings' | 'receive' | 'send' } | null>(null)
@@ -113,14 +121,14 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
     }
   }, [setupOpen, configOpen, setupTarget, draft.revision])
   return <>
-    <WalletPage runtime={runtime} treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} onReceive={id => openConfig(id, 'receive')} receiveOpen={draft.configView === 'receive'} onCreate={startTreasury} canCreate={canCreate} onSend={openSend} canSend={treasury.accounts.length>0&&(!runtime.personal||runtime.readAuthorized)} onWalletReceive={openWalletReceive}/>
+    <WalletPage notify={wallet.notify} runtime={runtime} treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} onReceive={id => openConfig(id, 'receive')} receiveOpen={draft.configView === 'receive'} onCreate={startTreasury} canCreate={canCreate} onSend={openSend} canSend={treasury.accounts.length>0&&(!runtime.personal||runtime.readAuthorized)} onWalletReceive={openWalletReceive}/>
     {configOpen && (configuredTreasury || sending||receivingWallet) && setupTarget && createPortal(<div className="treasury-setup-page" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); draft.requestExit('/wallet') }
     }}>{sending ? <WalletSend wallet={wallet} source={runtime.source} onClose={()=>draft.requestExit('/wallet')} /> :receivingWallet?<WalletReceive wallet={wallet} source={runtime.source} onClose={()=>draft.requestExit('/wallet')}/>: configuredTreasury && (draft.configView === 'receive' ? <TreasuryReceive key={configuredTreasury.id} treasury={configuredTreasury} notify={wallet.notify} onClose={() => draft.requestExit('/wallet')} /> : <TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
-      address={configuredTreasury.address} enforced={Boolean(configuredTreasury.reserve)}
+      address={configuredTreasury.address} enforced={Boolean(configuredTreasury.reserve)} notify={wallet.notify}
       onClose={() => draft.requestExit('/wallet')} onReceive={() => openConfig(configuredTreasury.id, 'receive')} />)}</div>, setupTarget)}
     {setupRoute && !configOpen && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {
-      if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) lastField.current = event.target
+      if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea, [role="combobox"]')) lastField.current = event.target
     }} onKeyDown={event => {
       if (event.key === 'Escape') {
         event.preventDefault()

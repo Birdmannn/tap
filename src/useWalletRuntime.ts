@@ -38,10 +38,10 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
           const account=current.accounts.find(a=>a.state.cellOutput.type?.hash()===activity.treasury)
           if(!account||activity.owner!==account.reserve?.owner)throw new Error('Treasury activity ownership did not match.')
           const amounts=[activity.payment,activity.totalDeposited,activity.remaining,activity.remainingSalary,activity.totalSiphoned,activity.rewards]
-          if(amounts.some(v=>typeof v!=='string'||!/^\d{1,20}$/.test(v)||BigInt(v)>(1n<<64n)-1n)||typeof activity.active!=='boolean'||!['waiting','salary','fallback'].includes(activity.phase)||!Number.isSafeInteger(activity.interval)||activity.interval<=0||!Number.isSafeInteger(activity.updatedAt)||BigInt(activity.remaining)+BigInt(activity.totalSiphoned)!==BigInt(activity.totalDeposited))throw new Error('Treasury activity response is invalid.')
+          if(amounts.some(v=>typeof v!=='string'||!/^\d{1,20}$/.test(v)||BigInt(v)>(1n<<64n)-1n)||typeof activity.active!=='boolean'||!['waiting','salary','fallback'].includes(activity.phase)||!Number.isSafeInteger(activity.interval)||activity.interval<=0||!Number.isSafeInteger(activity.updatedAt)||(activity.chainUpdatedAt!==undefined&&(!Number.isSafeInteger(activity.chainUpdatedAt)||activity.chainUpdatedAt<=0))||BigInt(activity.remaining)+BigInt(activity.totalSiphoned)!==BigInt(activity.totalDeposited))throw new Error('Treasury activity response is invalid.')
           records[activity.treasury]=activity
         }
-        if(!abort.signal.aborted)setActivityState({owner:current.wallet.address,records,error:''})
+        if(!abort.signal.aborted)setActivityState({owner:current.wallet.address,records,error:result.warning??''})
       }catch(error){if(!abort.signal.aborted)setActivityState(prior=>({owner:wallet.address??'',records:prior.owner===wallet.address?prior.records:{},error:error instanceof Error?error.message:'Treasury activity could not be refreshed.'}))}
       finally{running=false;if(!abort.signal.aborted)timer=setTimeout(()=>void sync(),3000)}
     }
@@ -111,7 +111,7 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
     if(connecting||target==='tap'||!wallet.signer||!wallet.address)return
     const account=accounts.find(a=>a.reserve?.plan.recipient?.mode==='node'&&a.reserve.plan.recipient.publicKey===target)
     if(!account)return
-    const opened=openPopup('');if(!opened){const message='allow joyid popups to connect your node.';setProblem(message);wallet.notify(message,'error');return}
+    const opened=openPopup('');if(!opened){wallet.notify('allow joyid popups to connect your node.','error');return}
     popup.current=opened;setConnecting(true);setProblem('')
     const owner=wallet.address,signer=wallet.signer,treasury=account.state.cellOutput.type!.hash()
     void(async()=>{
@@ -129,10 +129,10 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
         setSelected(target)
         latest.current.wallet.notify('node balance connected')
         onConnected?.()
-      }catch(error){opened.close();const message=error instanceof Error?error.message:'Node connection failed.';if(mounted.current){setProblem(message);latest.current.wallet.notify(message,'error')}}
+      }catch(error){opened.close();const message=error instanceof Error?error.message:'Node connection failed.';if(mounted.current)latest.current.wallet.notify(message,'error')}
       finally{opened.close();popup.current=null;if(mounted.current)setConnecting(false)}
     })()
   }
-  return {setups,setupError,activities:activityState.owner===wallet.address?activityState.records:{},activityError:activityState.owner===wallet.address?activityState.error:'',source,sources,selectSource:setSelected,balance:balance?.source===source?balance:null,problem,connecting,connect,readAuthorized:source==='tap'||Boolean(session),personal:source!=='tap'}
+  return {setups,setupError,activities:activityState.owner===wallet.address?activityState.records:{},activityError:activityState.owner===wallet.address?activityState.error:'',source,sources,selectSource:setSelected,balance:balance?.source===source?balance:null,problem,connecting,connect,readAuthorized:source==='tap'||Boolean(session),personal:source!=='tap',notify:wallet.notify}
 }
 export type WalletRuntime=ReturnType<typeof useWalletRuntime>

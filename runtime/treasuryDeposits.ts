@@ -4,6 +4,7 @@ import { confirmedReserveIdentity, decodeReserve, reserveCapacity, reserveScript
 import type { ReserveDeployment } from '../src/enforcedTreasury.ts'
 import { FiberClient } from './fiber.ts'
 import { PaymentLedger } from './ledger.ts'
+import {recordTransactionAttempt,retrySavedTransaction} from './transactionRetry.ts'
 
 // Fiber receipts are intake liabilities, never salary credits. A separate
 // operator on-chain wallet backs them into the canonical reserve address.
@@ -123,6 +124,7 @@ export class TreasuryDeposits {
           try {
             if (this.active() || (this.ledger.db.prepare("SELECT 1 FROM sqlite_master WHERE name='chain_jobs' AND type='table'").get() && this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get())) throw new Error('Another operator funding transaction is active.')
             this.ledger.db.prepare("UPDATE treasury_deposits SET raw=?,tx_hash=?,status='submitting' WHERE id=? AND raw IS NULL").run(signed.stringify(), expected, row.id)
+            recordTransactionAttempt(this.ledger,expected)
             this.ledger.db.exec('COMMIT')
           } catch (error) { this.ledger.db.exec('ROLLBACK'); throw error }
           try { if (await client.sendTransaction(signed, 'passthrough', { maxFeeRate: 10_000 }) !== expected) throw new Error('Unexpected funding hash.') }
@@ -131,6 +133,10 @@ export class TreasuryDeposits {
           continue
         }
         const response = await client.getTransactionNoCache(row.tx_hash as ccc.Hex)
+        if(!response){
+          if(await retrySavedTransaction(client,this.ledger,row.tx_hash as string,row.raw as string))this.ledger.db.prepare("UPDATE treasury_deposits SET status='funding' WHERE id=?").run(row.id)
+          continue
+        }
         if (response?.status !== 'committed' || !response.blockHash) continue
         const header = await client.getHeaderByHash(response.blockHash), tip = await client.getTipHeader()
         if (!header || tip.number - header.number < 5n || (await client.getHeaderByNumberNoCache(header.number))?.hash !== response.blockHash) continue

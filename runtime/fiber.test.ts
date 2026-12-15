@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {FiberClient} from './fiber.ts'
+import {FiberClient,invoiceAllowsMPP} from './fiber.ts'
 
 test('outbound liquidity uses native Fiber 0.10.1 ChannelReady states and excludes unusable balances',async()=>{
   const ready={state:{state_name:'ChannelReady'},enabled:true,local_balance:'0x1f4',offered_tlc_balance:'0x64'}
@@ -17,4 +17,11 @@ test('outbound liquidity uses native Fiber 0.10.1 ChannelReady states and exclud
     return new Response(JSON.stringify({jsonrpc:'2.0',id:request.id,result:{channels}}),{status:200})
   })
   assert.equal(await fiber.outboundCKB(),400n)
+})
+
+test('multipart eligibility needs both the invoice feature and a payment secret',()=>{
+ const invoice={currency:'Fibt',data:{payment_hash:'0xhash',timestamp:'0x1',attrs:[{feature:['BASIC_MPP_OPTIONAL']},{payment_secret:`0x${'11'.repeat(32)}`}]}}
+ assert.equal(invoiceAllowsMPP(invoice),true)
+ assert.equal(invoiceAllowsMPP({...invoice,data:{...invoice.data,attrs:[{feature:['BASIC_MPP_OPTIONAL']}]}}),false)
+ assert.equal(invoiceAllowsMPP({...invoice,data:{...invoice.data,attrs:[{payment_secret:`0x${'11'.repeat(32)}`}]}}),false)
 })

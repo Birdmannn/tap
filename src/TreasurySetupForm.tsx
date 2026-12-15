@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
-import { Check, ChevronDown, LoaderCircle, X } from 'lucide-react'
+import { Check, LoaderCircle, X } from 'lucide-react'
 import { DEFAULT_WAIT_RATE, DEFAULT_WAIT_SECONDS, formatAmount, intervals, parseAmount, parseWaitRate } from './treasury'
 import type { FundingPlan, SavingsPolicy } from './treasury'
 import { fallbackPaymentForBalance, paymentForBalance } from './treasuryFlow'
 import { validateRecipient } from './treasuryRecipient'
+import TapSelect from './TapSelect'
+import { useTreasuryDraft } from './treasuryDraft'
 
 const waitUnits = { minute: 60, hour: 3600, day: 86400 } as const
 
@@ -82,6 +84,7 @@ function WaitExample({ deposit, rate }: { deposit: string; rate: string }) {
 export default function TreasurySetupForm({ busy, blocked, review, onPrepare, onCancel, onError }: {
   busy: boolean; blocked: boolean; review: ReactNode; onPrepare: (plan: FundingPlan) => void; onCancel: () => void; onError: (message: string) => void
 }) {
+  const draft = useTreasuryDraft()
   const [name, setName] = useState('')
   const [deposit, setDeposit] = useState('')
   const [payment, setPayment] = useState('')
@@ -137,9 +140,8 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
             <div className="flow-amount"><NumericInput id="treasury-payment" aria-describedby="treasury-payment-help" autoComplete="off" required value={payment} onValueChange={setPayment} placeholder="10" disabled={busy} /><span aria-hidden="true">CKB</span></div>
           </Field>
           <Field id="treasury-frequency" label="Delivery frequency" help="How often a payment becomes due. The first payment comes one full interval after the plan starts. A faster frequency pays the starting amount more often.">
-            <div className="flow-select"><select id="treasury-frequency" aria-describedby="treasury-frequency-help" value={frequency} onChange={event => setFrequency(event.target.value)} disabled={busy}>
-              {Object.keys(intervals).map(interval => <option value={interval} key={interval}>Every {interval}</option>)}<option value="custom">Custom interval</option>
-            </select><ChevronDown size={16} strokeWidth={2.5} aria-hidden="true" /></div>
+            <TapSelect id="treasury-frequency" aria-describedby="treasury-frequency-help" value={frequency} onChange={value => { setFrequency(value); draft.markDirty() }} disabled={busy}
+              options={[...Object.keys(intervals).map(interval => ({value:interval,label:`Every ${interval}`})),{value:'custom',label:'Custom interval'}]} />
           </Field>
         </div>
         {frequency === 'custom' && <Field id="treasury-custom" label="Seconds between deliveries" help="Choose a whole number of seconds, from 1 second to 365 days (31,536,000 seconds).">
@@ -156,9 +158,8 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
           <Field id="treasury-wait" label="Wait" help="How long to wait from the first confirmed deposit. If the initial deposit minimum is still unmet, tiny fallback payments become due every minute after this wait. Choose between one minute and 365 days.">
             <div className="flow-wait-duration">
               <NumericInput id="treasury-wait" aria-describedby="treasury-wait-help" integer autoComplete="off" required value={waitDuration} onValueChange={setWaitDuration} disabled={busy} />
-              <div className="flow-select"><select aria-label="Wait unit" aria-describedby="treasury-wait-help" value={waitUnit} onChange={event => setWaitUnit(event.target.value as keyof typeof waitUnits)} disabled={busy}>
-                <option value="minute">minutes</option><option value="hour">hours</option><option value="day">days</option>
-              </select><ChevronDown size={16} strokeWidth={2.5} aria-hidden="true" /></div>
+              <TapSelect aria-label="Wait unit" aria-describedby="treasury-wait-help" value={waitUnit} onChange={value => { setWaitUnit(value as keyof typeof waitUnits); draft.markDirty() }} disabled={busy}
+                options={[{value:'minute',label:'minutes'},{value:'hour',label:'hours'},{value:'day',label:'days'}]} />
             </div>
           </Field>
           <Field id="treasury-wait-rate" label="Fallback per minute (%)" help="A very small percentage of the remaining balance, paid only while the initial minimum is unmet. Default: 0.000001% per minute. Allowed: 0.00000001% to 0.0001%. The first fallback payment is one full minute after the wait, and never before a chosen start time.">
@@ -193,9 +194,7 @@ export default function TreasurySetupForm({ busy, blocked, review, onPrepare, on
       <span className="flow-section-number" aria-hidden="true">04</span>
       <div className="flow-section-body"><h3 id="flow-lifetime-title">give it time.</h3>
         <Field id="treasury-lifespan" label="Treasury lifespan" help="This treasury cannot be destroyed. Only earned salary can leave the reserve; setup storage remains locked. Finite lifespans are not supported by the deployed contract.">
-          <div className="flow-select"><select id="treasury-lifespan" aria-describedby="treasury-lifespan-help" value="never" disabled>
-            <option value="never">Never destroy</option>
-          </select><ChevronDown size={16} strokeWidth={2.5} aria-hidden="true" /></div>
+          <TapSelect id="treasury-lifespan" aria-describedby="treasury-lifespan-help" value="never" disabled onChange={() => {}} options={[{value:'never',label:'Never destroy'}]} />
         </Field>
       </div>
     </section>

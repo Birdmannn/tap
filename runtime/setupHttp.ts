@@ -3,10 +3,11 @@ import {ccc} from '@ckb-ccc/core'
 import {TreasurySetup} from './treasurySetup.ts'
 import {NodeBalances,NodeReadAuthorizationError} from './nodeBalance.ts'
 import {SalaryAdvances} from './advanceService.ts'
-import {walletTreasuryActivity} from './treasuryActivity.ts'
+import {TreasuryActivityReader} from './treasuryActivity.ts'
 
 export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:SalaryAdvances,origin:string){
   const rates=new Map<string,{time:number;count:number}>()
+  let activity:TreasuryActivityReader|undefined
   return async(req:IncomingMessage,res:ServerResponse)=>{
     const reply=(status:number,body:unknown)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(body))}
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff')
@@ -35,7 +36,8 @@ export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:
       }
       if(url.pathname==='/v1/wallet/treasuries'&&req.method==='GET'){
         const owner=(await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client)).script.hash()
-        reply(200,{activities:await walletTreasuryActivity(setup,owner)});return
+        activity??=new TreasuryActivityReader(setup)
+        reply(200,await activity.read(owner));return
       }
       if(url.pathname==='/v1/wallet/balance'&&req.method==='GET'){
         const address=await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client),owner=address.script.hash(),source=url.searchParams.get('source')??'tap'

@@ -5,6 +5,7 @@ export interface TreasuryActivity {
   owner: string
   stateRef: string
   updatedAt: number
+  chainUpdatedAt?: number
   active: boolean
   phase: 'waiting' | 'salary' | 'fallback'
   payment: string

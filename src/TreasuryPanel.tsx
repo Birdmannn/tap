@@ -12,6 +12,7 @@ import { useTreasuryPageTransition } from './useTreasuryPageTransition'
 import type {WalletRuntime} from './useWalletRuntime'
 import { requiredEnforcedConfig } from './enforcedConfig'
 import NodeBalanceButton from './NodeBalanceButton'
+import {useHeaderErrors} from './useHeaderErrors'
 
 function cadence(seconds: number) {
   const named = Object.entries(intervals).find(([, value]) => value === seconds)
@@ -68,6 +69,7 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate, runtime }:
   const draft = useTreasuryDraft()
   let enforcementError = ''
   try { requiredEnforcedConfig() } catch (error) { enforcementError = error instanceof Error ? error.message : 'The enforced deployment is not configured.' }
+  useHeaderErrors([enforcementError],wallet.notify)
   const hasPending = treasury.pending.length > 0
   const creationPending = treasury.pending.some(record => record.action === 'create')
   const available = network === 'testnet'
@@ -94,8 +96,6 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate, runtime }:
       <strong>{available ? 'Testnet salary commitment' : 'Treasury creation is available on testnet.'}</strong>
       <p>Future salary stays under the CKB contract. Only earned allowances may move to the Tap-operated Fiber wallet. This version supports testnet CKB and never-destroy plans. Payments require funded Fiber channels.</p>
     </div>}
-    {treasury.storageError && <p className="treasury-empty">Transaction recovery needs attention. Check your CKB activity before trying another setup.</p>}
-    {enforcementError && <p className="treasury-empty" role="alert">{enforcementError}</p>}
     {mode === 'setup' && (editing || treasury.review) && available && <TreasurySetupForm
       busy={treasury.busy} blocked={treasury.storageError || Boolean(enforcementError)}
       review={treasury.review ? <Review review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={backToForm} /> : null}
@@ -108,7 +108,7 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate, runtime }:
         <p>{treasury.statuses[record.hash] || 'Checking transaction status.'}</p>
         {runtime&&treasury.accounts.filter(a=>a.id===record.id&&a.reserve?.plan.recipient?.mode==='node').map(a=>{
           const state=runtime.setups[a.state.cellOutput.type!.hash()]
-          return state?.channelReady&&!state.balanceReady?<div key={a.id}><p className="flow-help">your channel is ready. approve reading your node balance to complete setup.</p><NodeBalanceButton connecting={runtime.connecting} onClick={()=>runtime.connect(a.reserve!.plan.recipient!.mode==='node'?a.reserve!.plan.recipient!.publicKey:undefined,()=>onNavigate('/wallet'))} />{runtime.problem&&<p className="flow-help" role="alert">{runtime.problem.toLowerCase()}</p>}</div>:null
+          return state?.channelReady&&!state.balanceReady?<div key={a.id}><p className="flow-help">your channel is ready. approve reading your node balance to complete setup.</p><NodeBalanceButton connecting={runtime.connecting} onClick={()=>runtime.connect(a.reserve!.plan.recipient!.mode==='node'?a.reserve!.plan.recipient!.publicKey:undefined,()=>onNavigate('/wallet'))} /></div>:null
         })}
         <a className="treasury-transaction-link" href={`${explorerURL}/transaction/${record.hash}`} target="_blank" rel="noopener noreferrer">View transaction <ArrowUpRight size={14} aria-hidden="true" /></a>
         <div className="treasury-actions"><button className="secondary" disabled={treasury.busy} onClick={() => void treasury.checkPending()}>Check status</button>{treasury.submissionErrors[record.hash]&&<button className="secondary" onClick={()=>{void navigator.clipboard.writeText(JSON.stringify(treasury.submissionErrors[record.hash],null,2)).then(()=>wallet.notify('submission details copied')).catch(()=>wallet.notify('could not copy submission details','error'))}}>copy error details</button>}{record.action === 'create' && <button className="secondary" disabled={treasury.busy} onClick={() => void treasury.retry(record)}>Retry same transaction</button>}</div>

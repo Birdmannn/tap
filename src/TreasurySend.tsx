@@ -9,11 +9,13 @@ import type { Wallet } from './wallet'
 import { joyIdURL } from './wallet'
 import { paySalary,quoteSalary,salaryBalance } from './depositApi'
 import type { SalaryBalance,SalaryPayment,SalaryQuote } from './depositApi'
+import {useHeaderErrors} from './useHeaderErrors'
 
 export default function TreasurySend({wallet,accounts,onClose}:{wallet:Wallet;accounts:TreasuryAccount[];onClose:()=>void}){
   const panel=useRef<HTMLElement>(null),live=useRef(true),lock=useRef(false)
   const [selected,setSelected]=useState(accounts[0]?.state.cellOutput.type?.hash()??''),[balance,setBalance]=useState<SalaryBalance|null>(null),[invoice,setInvoice]=useState(''),[fee,setFee]=useState('0'),[quote,setQuote]=useState<SalaryQuote|null>(null),[payment,setPayment]=useState<SalaryPayment|null>(null),[busy,setBusy]=useState(false),[problem,setProblem]=useState('')
   const savedKey=`tap.payment.intent.v1:${wallet.address}`
+  useHeaderErrors([problem],wallet.notify,savedKey)
   const account=accounts.find(a=>a.state.cellOutput.type?.hash()===selected)
   useLayoutEffect(()=>{panel.current?.closest('.header-setup-surface')?.scrollTo({top:0,behavior:'instant'});panel.current?.querySelector('button')?.focus({preventScroll:true})},[])
   useEffect(()=>{live.current=true;return()=>{live.current=false}},[])
@@ -82,7 +84,6 @@ export default function TreasurySend({wallet,accounts,onClose}:{wallet:Wallet;ac
         <div className="receive-generate"><button type="submit" className="header-mark header-icon form-action-icon" aria-label="review Fiber payment" title="review payment" disabled={busy||!account}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<ArrowUp strokeWidth={2.5}/>}</button><p className="flow-help">review payment</p></div>
       </form>}
       {payment&&<p className="flow-help" role="status">{payment.status} · {payment.hash}</p>}
-      {problem&&<p className="flow-help" role="alert">{problem.toLowerCase()}</p>}
       <button type="button" className="secondary" onClick={()=>void retry()} disabled={busy}>check saved payment</button>
       <p className="flow-help">Payments need an available route and sufficient Tap liquidity. Pending outcomes remain reserved; checking reuses the same payment.</p>
     </div>

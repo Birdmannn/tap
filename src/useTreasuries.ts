@@ -11,11 +11,12 @@ import { requiredEnforcedConfig } from './enforcedConfig'
 import {ensureTreasurySetup} from './depositApi'
 import {submitSavedTreasury,TreasurySubmissionError} from './treasurySubmission'
 import type {SubmissionDiagnostic} from './treasurySubmission'
+import {useHeaderErrors} from './useHeaderErrors'
 
 function errorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : 'The treasury request failed. Please try again.'
   if (/popup closed|cancelled|canceled|user.*reject|user.*denied|reject.*user/i.test(message)) return 'JoyID approval was cancelled. Nothing new was sent.'
-  if (/failed to fetch|network(error| request| connection)|HTTP \d|ECONN|websocket/i.test(message)) return 'CKB could not be reached. Try again; any saved transaction remains available to check.'
+  if (/failed to fetch|network(error| request| connection)|HTTP \d|ECONN|websocket|timeout|timed out/i.test(message)) return 'CKB could not be reached. Tap will keep checking; any saved transaction remains available.'
   return message.length > 240 ? 'The treasury request failed. Refresh and check its saved transaction status before trying again.' : message
 }
 
@@ -42,6 +43,8 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(client.addressPrefix === 'ckt')
   const [loadError, setLoadError] = useState(false)
+  const [loadProblem,setLoadProblem]=useState('')
+  useHeaderErrors([loadProblem],wallet.notify,owner??'')
   const [storageError, setStorageError] = useState(false)
   const [recovering, setRecovering] = useState(true)
   const current = useCallback(() => mounted.current && latest.current.address === owner && latest.current.signer === signer, [owner, signer])
@@ -65,11 +68,12 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
       initialLoad.current = false
       setAccounts(result)
       setLoadError(false)
+      setLoadProblem('')
       return result
     } catch (cause) {
       if (current()) {
         if (showLoading) setLoadError(true)
-        if (!quiet || initialLoad.current) latest.current.notify(`Errors: ${cause instanceof Error ? cause.message : 'Treasury request failed.'}`, 'error')
+        setLoadProblem(errorMessage(cause))
       }
     } finally {
       clearTimeout(timeout)

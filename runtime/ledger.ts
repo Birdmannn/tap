@@ -3,6 +3,7 @@ import type { FiberClient, FiberPayment } from './fiber.ts'
 import { nodePublicKey } from '../src/treasuryRecipient.ts'
 import type { TreasuryRecipient } from '../src/treasuryRecipient.ts'
 import type { VerifiedEarnings } from './earnings.ts'
+import {salaryCapacity} from './salaryCapacity.ts'
 
 interface PaymentRow { hash: string; treasury: string; owner: string; invoice: string; amount: string; max_fee: string; fee: string | null; status: string }
 export interface VerifiedRelease { id: string; treasury: string; owner: string; amount: bigint; recipient?: TreasuryRecipient }
@@ -17,6 +18,7 @@ export class PaymentLedger {
       CREATE TABLE IF NOT EXISTS payments(hash TEXT PRIMARY KEY, treasury TEXT NOT NULL, owner TEXT NOT NULL, invoice TEXT NOT NULL, amount TEXT NOT NULL, max_fee TEXT NOT NULL, fee TEXT, status TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS intents(nonce TEXT PRIMARY KEY, message TEXT NOT NULL, invoice TEXT NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);`)
     this.db.exec('CREATE TABLE IF NOT EXISTS registered(treasury TEXT PRIMARY KEY)')
+    this.db.exec('CREATE TABLE IF NOT EXISTS transaction_attempts(hash TEXT PRIMARY KEY,attempted_at INTEGER NOT NULL)')
     this.db.exec(`CREATE TABLE IF NOT EXISTS salary_deliveries(id TEXT PRIMARY KEY, treasury TEXT NOT NULL, owner TEXT NOT NULL, public_key TEXT NOT NULL, amount TEXT NOT NULL, max_fee TEXT NOT NULL, hash TEXT UNIQUE, fee TEXT, status TEXT NOT NULL);`)
     this.db.exec('CREATE TABLE IF NOT EXISTS release_recipients(receipt TEXT PRIMARY KEY, public_key TEXT NOT NULL)')
     if (!this.db.prepare('PRAGMA table_info(salary_deliveries)').all().some(column=>column.name==='sponsored')) this.db.exec('ALTER TABLE salary_deliveries ADD COLUMN sponsored INTEGER NOT NULL DEFAULT 0')
@@ -27,6 +29,7 @@ export class PaymentLedger {
       CREATE TABLE IF NOT EXISTS wallet_allocations(id TEXT NOT NULL,treasury TEXT NOT NULL,owner TEXT NOT NULL,amount TEXT NOT NULL,max_fee TEXT NOT NULL,fee TEXT NOT NULL DEFAULT '0',PRIMARY KEY(id,treasury));
       CREATE TABLE IF NOT EXISTS wallet_receipts(id TEXT PRIMARY KEY,owner TEXT NOT NULL,source TEXT NOT NULL,amount TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,preimage TEXT NOT NULL,invoice TEXT,status TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS wallet_onchain_receipts(outpoint TEXT PRIMARY KEY,owner TEXT NOT NULL,amount TEXT NOT NULL,block_hash TEXT NOT NULL,block_number TEXT NOT NULL,valid INTEGER NOT NULL);`)
+    if(!this.db.prepare('PRAGMA table_info(wallet_transfers)').all().some(column=>column.name==='failure_reason'))this.db.exec("ALTER TABLE wallet_transfers ADD COLUMN failure_reason TEXT NOT NULL DEFAULT ''")
     for (const table of ['payments','salary_deliveries']) {
       if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some(column=>column.name==='succeeded_at')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN succeeded_at INTEGER NOT NULL DEFAULT 0`)
       // Old successful rows have no reliable timestamp. Start their weekly
@@ -184,7 +187,7 @@ export class PaymentLedger {
       return this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(receipt)!
     })
   }
-  reserveEarnedSalary(treasury:string,owner:string,maximumAmount?:bigint) {
+  reserveEarnedSalary(treasury:string,owner:string,maximumAmount?:bigint,paymentUnit=1n) {
     return this.atomic(()=>{
       this.fresh(treasury,owner)
       const account=this.db.prepare('SELECT * FROM earning_accounts WHERE treasury=? AND owner=?').get(treasury,owner)
@@ -200,9 +203,14 @@ export class PaymentLedger {
       if(this.uncertain(treasury,owner))throw new Error('Reconcile the uncertain payment before creating another.')
       const prefunded=this.released(treasury,owner)-this.outflow(treasury,owner)
       const headroom=this.advanceLimit-this.exposure()+(prefunded>0n?prefunded:0n)
-      let capacity=headroom>0n?headroom*1000n/1001n:0n
+      if(paymentUnit<=0n)throw new Error('Invalid salary payment unit.')
+      let capacity=salaryCapacity(headroom)
       if(maximumAmount!==undefined&&capacity>maximumAmount)capacity=maximumAmount
-      const available=this.balance(treasury,owner),amount=available<capacity?available:capacity,maxFee=amount/1000n
+      const available=this.balance(treasury,owner)
+      // A channel/advance limit must not turn fixed scheduled payments into
+      // successively smaller fractional payments. Queue the remainder until
+      // liquidity returns. If all earned funds fit, include the final remainder.
+      const amount=available<=capacity?available:capacity/paymentUnit*paymentUnit,maxFee=amount/1000n
       if(available>0n&&amount<=0n)throw new Error('Tap advance liquidity limit reached; awaiting reimbursement.')
       if(amount<=0n)throw new Error('No earned salary is available.')
       this.allowAdvance(treasury,owner,amount+maxFee)

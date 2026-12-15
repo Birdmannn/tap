@@ -28,14 +28,24 @@ export class LiquidityManager {
   }
   async walletBalance(){
     const {client,fiber}=this.setup,lock=await fiber.fundingLock(),tip=await client.getTipHeader()
-    let amount=0n,count=0
+    let count=0
+    const cells:ccc.Cell[]=[]
     for await(const cell of client.findCellsOnChain({script:lock,scriptType:'lock',scriptSearchMode:'exact',withData:true})){
       if(++count>500)throw new Error('Funding wallet scan limit reached.')
       if(cell.cellOutput.type||cell.outputData!=='0x')continue
+      cells.push(cell)
+    }
+    const confirmed=async(cell:ccc.Cell)=>{
       const tx=await client.getTransactionNoCache(cell.outPoint.txHash)
       const header=tx?.status==='committed'&&tx.blockHash?await client.getHeaderByHash(tx.blockHash):undefined
-      if(!header||tip.number-header.number<5n||(await client.getHeaderByNumberNoCache(header.number))?.hash!==tx!.blockHash)continue
-      amount+=cell.cellOutput.capacity
+      return header&&tip.number-header.number>=5n&&(await client.getHeaderByNumberNoCache(header.number))?.hash===tx!.blockHash?cell.cellOutput.capacity:0n
+    }
+    let amount=0n
+    // Each cell requires independent RPC proofs. Serial verification of a
+    // growing funding wallet can otherwise expire salary's fresh-proof window.
+    for(let index=0;index<cells.length;index+=4){
+      const values=await Promise.all(cells.slice(index,index+4).map(confirmed))
+      amount+=values.reduce((sum,value)=>sum+value,0n)
     }
     return amount
   }
@@ -60,7 +70,8 @@ export class LiquidityManager {
   }
   async inspect():Promise<LiquiditySnapshot>{
     const channels=await this.channels()
-    const wallet=await this.walletBalance(),outbound=channels.reduce((sum,c)=>sum+channelSpendable(c),0n),peers=await this.peers(channels)
+    const [wallet,peers]=await Promise.all([this.walletBalance(),this.peers(channels)])
+    const outbound=channels.reduce((sum,c)=>sum+channelSpendable(c),0n)
     const pressure=wallet<this.policy.walletLow||outbound<this.policy.nodeLow||peers.some(peer=>peer.available<peer.low)
     return {wallet,outbound,peers,pressure,message:wallet<this.policy.walletLow?'funding wallet below its working-capital threshold':pressure?'outbound liquidity below its delivery threshold':'liquidity healthy',checkedAt:Date.now()}
   }
@@ -130,7 +141,10 @@ export class LiquidityManager {
         const closed=channels.some(c=>nodePublicKey(c.pubkey)===peer.publicKey&&c.state.state_name==='Closed')
         if(!peer.channels&&!closed&&peer.publicKey!==p.routingPeer){snapshot.message='waiting for initial recipient channel setup';continue}
         const active=channels.filter(c=>c.state.state_name!=='Closed')
-        const failed=ledger.db.prepare("SELECT created_at FROM liquidity_channel_jobs WHERE public_key=? AND state='failed' ORDER BY created_at DESC").all(peer.publicKey)
+        // Only proved, unfunded terminal aborts enter 'failed'. Bound retries
+        // per hour so old RPC outages do not permanently disable replenishment.
+        // Unknown/funded outcomes retain their separate reconciliation guards.
+        const failed=ledger.db.prepare("SELECT created_at FROM liquidity_channel_jobs WHERE public_key=? AND state='failed' AND created_at>=? ORDER BY created_at DESC").all(peer.publicKey,Date.now()-3600_000)
         if(failed.length>=3||(failed[0]&&Date.now()-Number(failed[0].created_at)<300_000)){snapshot.message='channel funding failed; waiting for bounded retry or operator reconciliation';continue}
         if(active.some(c=>c.state.state_name!=='ChannelReady')){snapshot.message='waiting for channel funding or reconciliation';continue}
         if(peer.channels>=p.maxPeerChannels||active.length>=p.maxChannels){snapshot.message='channel limit reached; operator capacity is required';continue}
@@ -148,8 +162,12 @@ export class LiquidityManager {
           const pending=ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
           const initial=ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown')").get()
           const balancing=ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()
-          const budget=ledger.db.prepare('SELECT amount FROM liquidity_channel_jobs').all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
-          if(!pending&&!initial&&!balancing&&budget+p.channelFunding<=p.fundingBudget){
+          const personalFunding=ledger.db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown')").get()
+          // Proved pre-funding aborts spent no capital. Keep their history and
+          // retry backoff, but do not let outages consume the lifetime capital
+          // budget. Funded, closed-funded and uncertain jobs still count.
+          const budget=ledger.db.prepare("SELECT amount FROM liquidity_channel_jobs WHERE state NOT IN ('failed','reconciled') UNION ALL SELECT tap_amount AS amount FROM node_funding_jobs WHERE state<>'failed'").all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
+          if(!pending&&!initial&&!balancing&&!personalFunding&&budget+p.channelFunding<=p.fundingBudget){
             ledger.db.prepare("INSERT INTO liquidity_channel_jobs VALUES(?,?,'opening',?,NULL,NULL,?,?,'')").run(id,peer.publicKey,String(p.channelFunding),JSON.stringify(channels.map(c=>c.channel_id)),Date.now());acquired=true
           }
           ledger.db.exec('COMMIT')

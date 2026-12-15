@@ -673,10 +673,25 @@ button.treasury-metric-icon { cursor: pointer; }
 .flow-wait-duration > .flow-select { flex: 0 0 128px; }
 .treasury-flow-form .flow-wait-note { margin: 0 0 30px; padding-left: 16px; border-left: 1px solid #ffffff40; }
 .flow-select { position: relative; }
-.header-setup-surface .treasury-flow-form .flow-select select { appearance: none; -webkit-appearance: none; border-radius: 999px; background: transparent; border: 1px solid #ffffff50; padding: 14px 42px 14px 20px; margin-top: 0; font-size: 14px; transition: border-color 220ms; }
-.header-setup-surface .treasury-flow-form .flow-select select:hover { border-color: #fff; }
-.flow-select > svg { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); pointer-events: none; }
-.flow-select option { background: #000; }
+.tap-select { min-width: 0; color: #fff; }
+.tap-select-open { z-index: 5; }
+.tap-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 50px; padding: 14px 18px 14px 20px; border: 1px solid #ffffff50; border-radius: 999px; background: transparent; color: inherit; font-family: 'Manrope', sans-serif; font-size: 14px; font-weight: 400; line-height: 20px; text-align: left; transition: border-color 220ms; }
+.tap-select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tap-select-trigger > svg { flex-shrink: 0; transition: transform 300ms cubic-bezier(.333333, 1, .666667, 1); }
+.tap-select-trigger:hover:not(:disabled) { border-color: #fff; background: transparent; transform: none; }
+.tap-select-trigger:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; border-color: currentColor; }
+.tap-select-open .tap-select-trigger { border-color: #fff; }
+.tap-select-open .tap-select-trigger > svg { transform: rotate(180deg); }
+.tap-select-list { position: absolute; top: calc(100% + 8px); left: 0; width: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #777 #080808; padding: 8px; border: 1px solid #ffffff50; border-radius: 24px; background: #080808; color: #fff; box-shadow: 0 16px 40px #0008; font-family: 'Manrope', sans-serif; font-size: 14px; font-weight: 400; line-height: 20px; transform-origin: top center; animation: tap-select-arrive 180ms cubic-bezier(.333333, 1, .666667, 1) both; }
+.tap-select-list-above { top: auto; bottom: calc(100% + 8px); transform-origin: bottom center; --select-shift: -4px; }
+.tap-select-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 12px; border-radius: 16px; color: #aaa; cursor: pointer; transition: background 160ms, color 160ms; }
+.tap-select-option > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.tap-select-option[aria-selected="true"] { color: #fff; }
+.tap-select-option[data-active="true"] { background: #fff; color: #000; }
+.tap-select-option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.tap-select-check { display: grid; place-items: center; flex: 0 0 16px; }
+@keyframes tap-select-arrive { from { opacity: 0; transform: translateY(var(--select-shift, 4px)) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .tap-select-list { animation: none; } .tap-select-trigger, .tap-select-trigger > svg, .tap-select-option { transition: none; } }
 .flow-choices { border: 0; padding: 0; margin: 0 0 28px; min-width: 0; }
 .flow-choice-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .treasury-flow-form .flow-choice { position: relative; display: block; margin: 0; cursor: pointer; }
@@ -800,7 +815,6 @@ button.treasury-metric-icon { cursor: pointer; }
 .treasury-address-check-icon { opacity: 0; transform: scale(.7); }
 .treasury-address-copied .treasury-address-copy-icon { opacity: 0; transform: scale(.7); }
 .treasury-address-copied .treasury-address-check-icon { opacity: 1; transform: scale(1); }
-.treasury-address-copy-error { position: absolute; bottom: 4px; font-size: 11px; color: #f87171; }
 .treasury-address-with-receive .treasury-address-copy > :is(.treasury-address-copy-icon, .treasury-address-check-icon) { position: relative; left: -24px; }
 .treasury-address-invoice { position: absolute; z-index: 1; inset: 0 auto 0 calc(50% + 2px); width: 44px; border: 0; border-radius: 0; padding: 0; display: grid; place-items: center; background: transparent; color: #000; opacity: 0; transition: opacity 220ms ease; }
 .treasury-address-invoice svg { width: 26px; height: 26px; }
@@ -855,6 +869,14 @@ button.treasury-metric-icon { cursor: pointer; }
 .wallet-balance-source label { margin: 0; font: inherit; }
 .wallet-balance-source select { display: inline-block; width: auto; max-width: 100%; margin: 0 0 0 8px; padding: 4px 0; border: 0; border-radius: 0; font: inherit; background: transparent; }
 .wallet-balance-source .flow-help { flex-basis: 100%; margin: 0; }
+.wallet-balance-picker { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.wallet-balance-picker > label { display: inline-flex; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.wallet-balance-picker select { flex: 1; min-width: 0; }
+.wallet-node-copy { display: grid; place-items: center; position: relative; flex: 0 0 32px; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: inherit; }
+.wallet-node-copy svg { width: 18px; height: 18px; }
+.wallet-node-copy:hover:not(:disabled) { transform: none; }
+.wallet-node-copy::after { content: ''; position: absolute; width: 16px; bottom: 2px; height: 1px; background: currentColor; opacity: 0; transition: opacity 180ms; }
+.wallet-node-copy:is(:hover, :focus-visible)::after { opacity: 1; }
 .node-balance-connect { color: #171717; }
 .node-balance-connect:focus-visible { outline-color: currentColor; }
 .wallet-treasury-pending { padding: 24px 0; border-block: 1px solid #dedede; }

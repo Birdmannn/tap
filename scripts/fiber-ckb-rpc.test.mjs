@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createFiberCkbRpc} from './fiber-ckb-rpc.mjs'
+import {Readable} from 'node:stream'
+import {gzipSync} from 'node:zlib'
+import {createFiberCkbRpc,readRpcResponse,verifiedTestnetGenesis} from './fiber-ckb-rpc.mjs'
 
 async function fixture(t,send){
   const server=createFiberCkbRpc(send,()=>{})
@@ -51,4 +53,20 @@ test('CKB transport rejects unsupported methods before contacting an upstream',a
   const rpc=await fixture(t,async()=>{calls++;throw new Error('unexpected')})
   assert.equal((await rpc('remove_transaction')).error.code,-32600)
   assert.equal(calls,0)
+})
+test('CKB transport decodes compressed large RPC responses without changing their JSON values',async()=>{
+  const value={jsonrpc:'2.0',id:8,result:{transactions:['ab'.repeat(1_000_000)]}}
+  for(const compressed of [false,true]){
+    const bytes=Buffer.from(JSON.stringify(value)),response=Readable.from([compressed?gzipSync(bytes):bytes])
+    response.statusCode=200;response.headers=compressed?{'content-encoding':'gzip'}:{}
+    assert.deepEqual(await readRpcResponse(response),value)
+  }
+})
+test('CKB transport rejects corrupt compressed payloads',async()=>{
+  const response=Readable.from([Buffer.from('not a gzip stream')]);response.statusCode=200;response.headers={'content-encoding':'gzip'}
+  await assert.rejects(readRpcResponse(response))
+})
+test('genesis caching refuses a wrong network or mutated block content',()=>{
+  assert.throws(()=>verifiedTestnetGenesis({header:{number:'0x0',hash:'0xwrong'}}),/pinned block/)
+  assert.throws(()=>verifiedTestnetGenesis({header:{number:'0x0',hash:'0x10639e0895502b5688a6be8cf69460d76541bfa4821629d86d62ba0aae3f9606'},transactions:[]}),/pinned block/)
 })
