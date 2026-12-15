@@ -462,6 +462,8 @@ footer { background: #000; padding-inline: 24px; }
 .treasury-metric-icon svg { width: var(--metric-icon-size); height: var(--metric-icon-size); flex-shrink: 0; transition: transform 350ms cubic-bezier(.22, 1, .36, 1); }
 .treasury-metric-value { position: relative; min-width: 0; display: inline-flex; align-items: baseline; gap: 4px; font-family: 'Manrope', sans-serif; font-size: var(--metric-icon-size); font-weight: 500; line-height: 1; color: #777; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .treasury-metric-value small { font-size: 10px; font-weight: 500; color: inherit; }
+.wallet-receive-detail { display: block; overflow-wrap: anywhere; word-break: break-word; }
+.treasury-flow-form textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: inherit; background: transparent; border: 0; border-bottom: 1px solid #777; padding: 12px 0; }
 .treasury-tap-mark { position: relative; display: block; width: 32px; height: 32px; flex-shrink: 0; }
 .treasury-tap-mark img { position: absolute; display: block; width: 140%; height: 140%; left: -15.56%; top: -20.48%; object-fit: contain; transform-origin: 46.83% 50.34%; }
 .treasury-tap-mark-active img { animation: heading-logo-spin 3.5s linear infinite; }

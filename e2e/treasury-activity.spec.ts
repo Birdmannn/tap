@@ -1,0 +1,43 @@
+import {test,expect} from '@playwright/test'
+import type {} from './fixtures/treasury'
+
+for(const width of [1440,390])test(`treasury grid follows funded salary, payouts, top-ups and depletion at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:900})
+  await page.route('https://fonts.googleapis.com/**',route=>route.abort())
+  await page.goto('/e2e/fixtures/treasury.html',{waitUntil:'domcontentloaded'})
+  await page.evaluate(()=>window.tapTreasuryTest.seed('Live treasury',{mode:'tap'},{initialDeposit:'1000000000000',interval:60}))
+  await page.reload({waitUntil:'domcontentloaded'})
+  const grid=page.getByRole('listitem',{name:'Treasury Live treasury',exact:true})
+  await expect(grid).toBeVisible()
+  await page.evaluate(()=>window.tapTreasuryTest.activity({active:true,phase:'salary',payment:'1000000000',interval:60,totalDeposited:'10000000000000',remaining:'9998000000000',remainingSalary:'9998000000000',totalSiphoned:'2000000000'}))
+  await expect(grid.locator('.treasury-tap-mark-active')).toHaveCount(1)
+  await expect(grid.locator('.treasury-tap-mark svg')).toHaveCount(0)
+  await expect(grid.locator('.wallet-treasury-status .treasury-metric-value')).toHaveText('10CKB/min')
+  await expect(grid.locator('.treasury-tap-mark-active img')).toHaveCSS('animation-name','heading-logo-spin')
+  await expect(grid.locator('.treasury-siphoned-icon .treasury-metric-value')).toHaveText('20CKB')
+  await expect(grid.getByLabel(/the expected lifetime is/).locator('.treasury-metric-value')).toHaveText('≈7 d')
+  await expect(grid.getByLabel(/the expected lifetime is/)).toHaveAttribute('aria-label',/99,980 CKB|99980 CKB/)
+  const fill=grid.locator('.treasury-remaining-fill')
+  await expect.poll(()=>fill.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)).toBeCloseTo(.9998,5)
+  await expect(fill).toHaveCSS('background-color','rgb(222, 222, 222)')
+  expect(await fill.evaluate(el=>getComputedStyle(el).transformOrigin.split(' ')[0])).toBe('0px')
+
+  // The service refresh changes existing grid values, without a page reload.
+  await page.evaluate(()=>window.tapTreasuryTest.activity({active:true,phase:'salary',payment:'1000000000',interval:60,totalDeposited:'10000000000000',remaining:'8000000000000',remainingSalary:'8000000000000',totalSiphoned:'2000000000000'}))
+  await expect(grid.locator('.treasury-siphoned-icon .treasury-metric-value')).toHaveText('20KCKB')
+  await expect(grid.getByLabel(/the expected lifetime is/).locator('.treasury-metric-value')).toHaveText('≈6 d')
+  await expect.poll(()=>fill.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)).toBeCloseTo(.8,5)
+  await page.evaluate(()=>window.tapTreasuryTest.activity({active:true,phase:'salary',payment:'1000000000',interval:60,totalDeposited:'20000000000000',remaining:'18000000000000',remainingSalary:'18000000000000',totalSiphoned:'2000000000000'}))
+  await expect(grid.getByLabel(/the expected lifetime is/).locator('.treasury-metric-value')).toHaveText('≈13 d')
+  await expect.poll(()=>fill.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)).toBeCloseTo(.9,5)
+  await expect(grid).not.toContainText('USD')
+  await expect(grid).not.toContainText('placeholder')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await page.screenshot({path:`test-results/treasury-live-activity-${width}.png`,fullPage:true})
+
+  await page.evaluate(()=>window.tapTreasuryTest.activity({active:false,phase:'salary',payment:'0',interval:60,totalDeposited:'20000000000000',remaining:'0',remainingSalary:'0',totalSiphoned:'20000000000000'}))
+  await expect(grid.locator('.treasury-tap-mark-active')).toHaveCount(0)
+  await expect(grid.locator('.treasury-tap-mark svg')).toHaveCount(1)
+  await expect(grid.locator('.wallet-treasury-status .treasury-metric-value')).toHaveCount(0)
+  await expect.poll(()=>fill.evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)).toBe(0)
+})

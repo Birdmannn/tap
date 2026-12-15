@@ -1,8 +1,9 @@
 import type {IncomingMessage,ServerResponse} from 'node:http'
 import {ccc} from '@ckb-ccc/core'
 import {TreasurySetup} from './treasurySetup.ts'
-import {NodeBalances} from './nodeBalance.ts'
+import {NodeBalances,NodeReadAuthorizationError} from './nodeBalance.ts'
 import {SalaryAdvances} from './advanceService.ts'
+import {walletTreasuryActivity} from './treasuryActivity.ts'
 
 export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:SalaryAdvances,origin:string){
   const rates=new Map<string,{time:number;count:number}>()
@@ -32,10 +33,15 @@ export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:
         const rows=setup.ledger.db.prepare('SELECT treasury FROM treasury_setups WHERE owner=?').all(owner)
         reply(200,{setups:await Promise.all(rows.map(row=>setup.status(row.treasury as string,channels)))});return
       }
+      if(url.pathname==='/v1/wallet/treasuries'&&req.method==='GET'){
+        const owner=(await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client)).script.hash()
+        reply(200,{activities:await walletTreasuryActivity(setup,owner)});return
+      }
       if(url.pathname==='/v1/wallet/balance'&&req.method==='GET'){
         const address=await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client),owner=address.script.hash(),source=url.searchParams.get('source')??'tap'
         if(source!=='tap'){reply(200,await balances.balance(owner,source,req.headers.authorization?.replace(/^Bearer /,'')??''));return}
-        let total=0n
+        let total=setup.ledger.walletCredit(owner)
+        if(total<0n)throw new Error('Wallet funding history needs reconciliation before further spending.')
         for(const account of setup.ledger.db.prepare("SELECT treasury FROM treasury_setups WHERE owner=? AND public_key=''").all(owner)){
           const verified=setup.ledger.db.prepare('SELECT verified_at,frozen FROM earning_accounts WHERE treasury=? AND owner=?').get(account.treasury,owner)
           if(verified&&!verified.frozen&&Date.now()-Number(verified.verified_at)<5000)total+=setup.ledger.balance(account.treasury as string,owner)
@@ -43,17 +49,18 @@ export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:
         }
         reply(200,{source:'tap',amount:String(total),asset:'ckb',updatedAt:Date.now()});return
       }
-      if(req.method!=='POST'||!['/v1/node-balance/quote','/v1/node-balance/connect'].includes(url.pathname)){reply(404,{error:'Unknown treasury setup endpoint.'});return}
+      if(req.method!=='POST'||!['/v1/node-balance/quote','/v1/node-balance/connect','/v1/node-balance/revoke'].includes(url.pathname)){reply(404,{error:'Unknown treasury setup endpoint.'});return}
       if(req.headers['content-type']?.split(';')[0]!=='application/json')throw new Error('Use a JSON approval request.')
       let raw='',size=0
       for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>40000)throw new Error('Approval request too large.');raw+=chunk.toString()}
       const body=JSON.parse(raw)
+      if(url.pathname.endsWith('/revoke')){balances.revoke(req.headers.authorization?.replace(/^Bearer /,'')??'');reply(200,{revoked:true});return}
       if(url.pathname.endsWith('/quote')){
         if(typeof body.owner!=='string'||typeof body.treasury!=='string'||!/^0x[0-9a-f]{64}$/.test(body.treasury))throw new Error('Choose a valid treasury owner.')
         reply(200,await balances.quote(body.owner,body.treasury));return
       }
       if(typeof body.nonce!=='string'||!/^[0-9a-f]{64}$/.test(body.nonce)||typeof body.signature?.signature!=='string'||typeof body.signature?.identity!=='string')throw new Error('A fresh signed node read approval is required.')
       reply(200,await balances.connect(body.nonce,body.signature))
-    }catch(error){reply(400,{error:error instanceof Error?error.message.slice(0,240):'Treasury setup is unavailable.'})}
+    }catch(error){reply(error instanceof NodeReadAuthorizationError?401:400,{error:error instanceof Error?error.message.slice(0,240):'Treasury setup is unavailable.'})}
   }
 }

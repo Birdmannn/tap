@@ -8,7 +8,8 @@ import type { TreasuryManager } from './treasuryManager'
 import { useTreasuryDraft } from './treasuryDraft'
 import TreasuryConfiguration from './TreasuryConfiguration'
 import TreasuryReceive from './TreasuryReceive'
-import TreasurySend from './TreasurySend'
+import WalletSend from './WalletSend'
+import WalletReceive from './WalletReceive'
 import {useWalletRuntime} from './useWalletRuntime'
 
 interface WorkspaceProps {
@@ -72,12 +73,13 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
   const setupRoute = pathname === '/wallet/setup'
   const configOpen = draft.configId !== null
   const sending = configOpen && draft.configView === 'send'
-  const spendableAccounts = treasury.accounts.filter(account=>account.reserve && account.reserve.plan.recipient?.mode!=='node')
+  const receivingWallet=configOpen&&draft.configId==='tap:wallet:receive'
   const openSend = () => {
-    if (!spendableAccounts.length) return
+    if (!treasury.accounts.length) return
     configOrigin.current = {id:'tap:send',y:window.scrollY,view:'send'}
     draft.openConfig('tap:send','send')
   }
+  const openWalletReceive=()=>{configOrigin.current={id:'tap:wallet:receive',y:window.scrollY,view:'receive'};draft.openConfig('tap:wallet:receive','receive')}
   const configuredTreasury = treasury.accounts.find(account => account.id === draft.configId)
   const openConfig = (id: string, view: 'settings' | 'receive' | 'send' = 'settings') => {
     if (!configOrigin.current) configOrigin.current = { id, y: window.scrollY, view }
@@ -90,12 +92,13 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
       window.scrollTo({ top: origin.y, behavior: 'instant' })
       const selector = origin.view === 'receive' ? '.treasury-address-invoice' : '.wallet-treasury-metrics button[aria-controls="header-setup-slot"]'
       if(origin.view==='send'){document.querySelector<HTMLButtonElement>('.wallet-spendable-actions button[aria-label="send"]')?.focus({preventScroll:true});return}
+      if(origin.id==='tap:wallet:receive'){document.querySelector<HTMLButtonElement>('.wallet-spendable-actions button[aria-label="receive"]')?.focus({preventScroll:true});return}
       document.querySelector<HTMLButtonElement>(`[data-treasury-id="${CSS.escape(origin.id)}"] ${selector}`)?.focus({ preventScroll: true })
     }
   }, [configOpen])
   useEffect(() => {
-    if (configOpen && !sending && !treasury.loading && !configuredTreasury) draft.requestExit('/wallet')
-  }, [configOpen, sending, configuredTreasury, treasury.loading, draft])
+    if (configOpen && !sending && !receivingWallet && !treasury.loading && !configuredTreasury) draft.requestExit('/wallet')
+  }, [configOpen, sending,receivingWallet, configuredTreasury, treasury.loading, draft])
   const setupOpen = (setupRoute || configOpen) && !draft.suspended
   useLayoutEffect(() => {
     if (draftRevision.current !== draft.revision) {
@@ -110,10 +113,10 @@ function WorkspaceView({ wallet, pathname, setupTarget, onNavigate, treasury }: 
     }
   }, [setupOpen, configOpen, setupTarget, draft.revision])
   return <>
-    <WalletPage runtime={runtime} treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} onReceive={id => openConfig(id, 'receive')} receiveOpen={draft.configView === 'receive'} onCreate={startTreasury} canCreate={canCreate} onSend={openSend} canSend={runtime.source==='tap'&&spendableAccounts.some(account=>runtime.setups[account.state.cellOutput.type!.hash()]?.ready)} />
-    {configOpen && (configuredTreasury || sending) && setupTarget && createPortal(<div className="treasury-setup-page" onKeyDown={event => {
+    <WalletPage runtime={runtime} treasury={treasury} setupOpen={setupOpen} configId={draft.configId} onConfig={openConfig} onReceive={id => openConfig(id, 'receive')} receiveOpen={draft.configView === 'receive'} onCreate={startTreasury} canCreate={canCreate} onSend={openSend} canSend={treasury.accounts.length>0&&(!runtime.personal||runtime.readAuthorized)} onWalletReceive={openWalletReceive}/>
+    {configOpen && (configuredTreasury || sending||receivingWallet) && setupTarget && createPortal(<div className="treasury-setup-page" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); draft.requestExit('/wallet') }
-    }}>{sending ? <TreasurySend wallet={wallet} accounts={spendableAccounts} onClose={()=>draft.requestExit('/wallet')} /> : configuredTreasury && (draft.configView === 'receive' ? <TreasuryReceive key={configuredTreasury.id} treasury={configuredTreasury} notify={wallet.notify} onClose={() => draft.requestExit('/wallet')} /> : <TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
+    }}>{sending ? <WalletSend wallet={wallet} source={runtime.source} onClose={()=>draft.requestExit('/wallet')} /> :receivingWallet?<WalletReceive wallet={wallet} source={runtime.source} onClose={()=>draft.requestExit('/wallet')}/>: configuredTreasury && (draft.configView === 'receive' ? <TreasuryReceive key={configuredTreasury.id} treasury={configuredTreasury} notify={wallet.notify} onClose={() => draft.requestExit('/wallet')} /> : <TreasuryConfiguration key={configuredTreasury.id} plan={configuredTreasury.plan}
       address={configuredTreasury.address} enforced={Boolean(configuredTreasury.reserve)}
       onClose={() => draft.requestExit('/wallet')} onReceive={() => openConfig(configuredTreasury.id, 'receive')} />)}</div>, setupTarget)}
     {setupRoute && !configOpen && setupTarget && createPortal(<div key={draft.revision} className="treasury-setup-page" onChangeCapture={draft.markDirty} onFocusCapture={event => {

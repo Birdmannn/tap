@@ -3,22 +3,53 @@ import {ccc} from '@ckb-ccc/core'
 import {JoyIdA} from '@ckb-ccc/joy-id/advanced'
 import {buildJoyIDURL,DappRequestType,openPopup} from '@joyid/common'
 import {joyIdURL} from './wallet'
-import {nodeReadSession,rememberNodeRead} from './nodeReadSession'
+import {nodeReadSession,rememberNodeRead,renewNodeRead,forgetNodeReads,subscribeNodeReads} from './nodeReadSession'
 import type {Wallet} from './wallet'
 import type {TreasuryAccount} from './treasury'
-import {connectNodeRead,ensureTreasurySetup,quoteNodeRead,walletBalance,walletSetups} from './depositApi'
+import {connectNodeRead,ensureTreasurySetup,quoteNodeRead,walletBalance,walletSetups,walletTreasuries,TapApiError} from './depositApi'
 import type {TreasurySetupStatus,WalletBalance} from './depositApi'
+import type {TreasuryActivity} from './treasuryActivity'
 
 export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
   const latest=useRef({wallet,accounts}),popup=useRef<Window|null>(null),mounted=useRef(true)
   useLayoutEffect(()=>{latest.current={wallet,accounts}})
   const [setups,setSetups]=useState<Record<string,TreasurySetupStatus>>({}),[setupError,setSetupError]=useState('')
   const [selected,setSelected]=useState(''),[balance,setBalance]=useState<WalletBalance|null>(null),[issue,setIssue]=useState({source:'',message:''}),[connecting,setConnecting]=useState(false)
-  const [sessions,setSessions]=useState<Record<string,{token:string;expiresAt:number}>>({})
+  const [readRevision,setReadRevision]=useState(0)
+  useEffect(()=>subscribeNodeReads(()=>setReadRevision(value=>value+1)),[])
+  const [activityState,setActivityState]=useState<{owner:string;records:Record<string,TreasuryActivity>;error:string}>({owner:'',records:{},error:''})
   const nodes=[...new Set(accounts.flatMap(a=>a.reserve?.plan.recipient?.mode==='node'?[a.reserve.plan.recipient.publicKey]:[]))]
-  const sources=[...(accounts.some(a=>a.reserve&&a.reserve.plan.recipient?.mode!=='node')?['tap']:[]),...nodes]
+  const sources=[...(accounts.length?['tap']:[]),...nodes]
   const source=sources.includes(selected)?selected:nodes[0]??'tap'
   const accountKey=accounts.filter(a=>a.reserve).map(a=>a.state.cellOutput.type!.hash()).sort().join(',')
+  useEffect(()=>{
+    const abort=new AbortController();let timer:ReturnType<typeof setTimeout>,running=false
+    const sync=async()=>{
+      if(running)return
+      if(document.visibilityState==='hidden'){timer=setTimeout(()=>void sync(),3000);return}
+      running=true
+      try{
+        const current=latest.current
+        if(!current.wallet.address||!accountKey)return
+        const result=await walletTreasuries(current.wallet.address,abort.signal)
+        if(!Array.isArray(result.activities))throw new Error('Treasury activity is unavailable.')
+        const records:Record<string,TreasuryActivity>={}
+        for(const activity of result.activities){
+          const account=current.accounts.find(a=>a.state.cellOutput.type?.hash()===activity.treasury)
+          if(!account||activity.owner!==account.reserve?.owner)throw new Error('Treasury activity ownership did not match.')
+          const amounts=[activity.payment,activity.totalDeposited,activity.remaining,activity.remainingSalary,activity.totalSiphoned,activity.rewards]
+          if(amounts.some(v=>typeof v!=='string'||!/^\d{1,20}$/.test(v)||BigInt(v)>(1n<<64n)-1n)||typeof activity.active!=='boolean'||!['waiting','salary','fallback'].includes(activity.phase)||!Number.isSafeInteger(activity.interval)||activity.interval<=0||!Number.isSafeInteger(activity.updatedAt)||BigInt(activity.remaining)+BigInt(activity.totalSiphoned)!==BigInt(activity.totalDeposited))throw new Error('Treasury activity response is invalid.')
+          records[activity.treasury]=activity
+        }
+        if(!abort.signal.aborted)setActivityState({owner:current.wallet.address,records,error:''})
+      }catch(error){if(!abort.signal.aborted)setActivityState(prior=>({owner:wallet.address??'',records:prior.owner===wallet.address?prior.records:{},error:error instanceof Error?error.message:'Treasury activity could not be refreshed.'}))}
+      finally{running=false;if(!abort.signal.aborted)timer=setTimeout(()=>void sync(),3000)}
+    }
+    if(accountKey)void sync()
+    const focus=()=>{clearTimeout(timer);if(!abort.signal.aborted&&accountKey)void sync()}
+    window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus)
+    return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus)}
+  },[accountKey,wallet.address])
   useEffect(()=>{
     const abort=new AbortController();let timer:ReturnType<typeof setTimeout>
     const sync=async()=>{
@@ -49,7 +80,7 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
   },[accountKey,wallet.address])
   const problem=issue.source===source?issue.message:''
   const setProblem=useCallback((message:string)=>setIssue({source,message}),[source])
-  const session=sessions[source]??nodeReadSession(wallet.address??'',source)
+  const session=nodeReadSession(wallet.address??'',source)
   useEffect(()=>{
     const abort=new AbortController();let timer:ReturnType<typeof setTimeout>,running=false
     const sync=async()=>{
@@ -58,18 +89,23 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
       running=true
       try{
         if(!wallet.address||!accountKey)return
-        if(source!=='tap'&&(!session||session.expiresAt<=Date.now()))throw new Error('Connect your node to read its spendable balance.')
-        const next=await walletBalance(wallet.address,source,session?.token,abort.signal)
+        const current=nodeReadSession(wallet.address,source)
+        if(source!=='tap'&&!current){setBalance(null);throw new Error('Connect your node to read its spendable balance.')}
+        const next=await walletBalance(wallet.address,source,current?.token,abort.signal)
         if(next.source!==source||next.asset!=='ckb'||!/^\d+$/.test(next.amount)||!Number.isSafeInteger(next.updatedAt))throw new Error('The balance response did not match this wallet.')
+        if(current&&!abort.signal.aborted&&!renewNodeRead(wallet.address,source,current.token,next.sessionExpiresAt??current.expiresAt))return
         if(!abort.signal.aborted){setBalance(next);setProblem('')}
-      }catch(error){if(!abort.signal.aborted)setProblem(error instanceof Error?error.message:'Live balance is unavailable.')}
+      }catch(error){if(!abort.signal.aborted){
+        if(error instanceof TapApiError&&error.status===401){forgetNodeReads(wallet.address,source);setBalance(null);setProblem('Connect your node to read its spendable balance.')}
+        else setProblem(error instanceof Error?error.message:'Live balance is unavailable.')
+      }}
       finally{running=false;if(!abort.signal.aborted)timer=setTimeout(()=>void sync(),1000)}
     }
     void sync()
     const focus=()=>{clearTimeout(timer);if(!abort.signal.aborted)void sync()}
     window.addEventListener('focus',focus);document.addEventListener('visibilitychange',focus)
     return()=>{abort.abort();clearTimeout(timer);window.removeEventListener('focus',focus);document.removeEventListener('visibilitychange',focus)}
-  },[wallet.address,source,session,accountKey,setProblem])
+  },[wallet.address,source,readRevision,accountKey,setProblem])
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;popup.current?.close()}},[])
   function connect(target=source,onConnected?:()=>void){
     if(connecting||target==='tap'||!wallet.signer||!wallet.address)return
@@ -91,12 +127,12 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
         if(!mounted.current)return
         rememberNodeRead(owner,approved)
         setSelected(target)
-        setSessions(previous=>({...previous,[target]:approved}));latest.current.wallet.notify('node balance connected')
+        latest.current.wallet.notify('node balance connected')
         onConnected?.()
       }catch(error){opened.close();const message=error instanceof Error?error.message:'Node connection failed.';if(mounted.current){setProblem(message);latest.current.wallet.notify(message,'error')}}
       finally{opened.close();popup.current=null;if(mounted.current)setConnecting(false)}
     })()
   }
-  return {setups,setupError,source,sources,selectSource:setSelected,balance:balance?.source===source?balance:null,problem,connecting,connect,readAuthorized:source==='tap'||Boolean(session),personal:source!=='tap'}
+  return {setups,setupError,activities:activityState.owner===wallet.address?activityState.records:{},activityError:activityState.owner===wallet.address?activityState.error:'',source,sources,selectSource:setSelected,balance:balance?.source===source?balance:null,problem,connecting,connect,readAuthorized:source==='tap'||Boolean(session),personal:source!=='tap'}
 }
 export type WalletRuntime=ReturnType<typeof useWalletRuntime>

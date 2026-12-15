@@ -9,6 +9,7 @@ export interface RecipientConnection {
   publicKey:string; rpcUrl:string; token?:string; p2pAddress?:string
   ownerLockHash?:string; allowLocalOwnerEnrollment?:boolean
   acceptTapChannels?:boolean; acceptanceFundingCkb?:string
+  allowWalletOperations?:boolean; walletRpcUrl?:string; walletToken?:string
 }
 export interface SetupStatus {treasury:string;owner:string;recipient:{mode:'tap'}|{mode:'node';publicKey:string};status:string;ready:boolean;message:string;channelId?:string;channelReady?:boolean;balanceReady?:boolean}
 interface Channel {channel_id:string;pubkey:string;state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean}
@@ -16,17 +17,20 @@ const usable=(c:Channel)=>c.enabled&&!c.funding_udt_type_script&&!(c.is_one_way&
 
 export class TreasurySetup {
   private running=false
-  constructor(readonly client:ccc.Client,readonly deployment:ReserveDeployment,readonly fiber:FiberClient,readonly ledger:PaymentLedger,readonly connections:RecipientConnection[]=[],readonly channelFunding=1000n*100_000_000n,readonly maxChannels=4){
+  constructor(readonly client:ccc.Client,readonly deployment:ReserveDeployment,readonly fiber:FiberClient,readonly ledger:PaymentLedger,readonly connections:RecipientConnection[]=[],readonly channelFunding=1000n*100_000_000n,readonly maxChannels=16){
     if(channelFunding<200n*100_000_000n||channelFunding>(1n<<64n)-1n||!Number.isInteger(maxChannels)||maxChannels<1||maxChannels>100)throw new Error('Configure bounded channel funding and a channel limit.')
     ledger.db.exec(`CREATE TABLE IF NOT EXISTS treasury_setups(treasury TEXT PRIMARY KEY,owner TEXT NOT NULL,public_key TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS recipient_channels(public_key TEXT PRIMARY KEY,state TEXT NOT NULL,temporary_id TEXT,channel_id TEXT,amount TEXT NOT NULL,error TEXT NOT NULL DEFAULT '',updated_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS node_balance_checks(public_key TEXT NOT NULL,owner TEXT NOT NULL,checked_at INTEGER NOT NULL,PRIMARY KEY(public_key,owner));
       CREATE TABLE IF NOT EXISTS recipient_acceptances(temporary_id TEXT PRIMARY KEY,public_key TEXT NOT NULL,state TEXT NOT NULL,channel_id TEXT);`)
+    liquidityTables(ledger)
     const keys=new Set<string>()
     for(const connection of connections){
       connection.publicKey=nodePublicKey(connection.publicKey)
       if(keys.has(connection.publicKey))throw new Error('Duplicate recipient connection.');keys.add(connection.publicKey)
       new FiberClient(connection.rpcUrl,connection.token)
+      if(connection.allowWalletOperations!==undefined&&typeof connection.allowWalletOperations!=='boolean')throw new Error('Wallet operations must be explicitly enabled by the node operator.')
+      if(connection.walletRpcUrl)new FiberClient(connection.walletRpcUrl,connection.walletToken)
       if(connection.allowLocalOwnerEnrollment!==undefined&&typeof connection.allowLocalOwnerEnrollment!=='boolean')throw new Error('Local owner enrollment must be explicitly true or false.')
       if(connection.allowLocalOwnerEnrollment && !['127.0.0.1','localhost','[::1]'].includes(new URL(connection.rpcUrl).hostname))throw new Error('Remote node balance access requires a configured owner.')
       if(connection.acceptTapChannels && !['127.0.0.1','localhost','[::1]'].includes(new URL(connection.rpcUrl).hostname))throw new Error('Automatic acceptance is limited to an explicitly approved local test node.')
@@ -61,12 +65,15 @@ export class TreasurySetup {
     const job=this.ledger.db.prepare('SELECT * FROM recipient_channels WHERE public_key=?').get(publicKey)
     return {treasury,owner:row.owner as string,recipient:{mode:'node',publicKey},status:pending?'channel-pending':job?.state==='ready'?'channel-unavailable':job?.state as string||'queued',ready:false,message:pending?'waiting for channel acceptance and funding confirmation':job?.error as string||'connecting your recipient node',...(pending?{channelId:pending.channel_id}:{})}
   }
-  private async acceptLocal(publicKey:string){
+  async acceptLocal(publicKey:string,providedId?:string,contribution?:bigint){
     const config=this.connections.find(c=>c.publicKey===publicKey)
     if(!config?.acceptTapChannels)return
     const job=this.ledger.db.prepare('SELECT temporary_id FROM recipient_channels WHERE public_key=?').get(publicKey)
-    if(!job?.temporary_id)return
-    const temporaryId=job.temporary_id as string
+    if(!providedId&&!job?.temporary_id)return
+    const temporaryId=providedId??job!.temporary_id as string
+    if(providedId&&!this.ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE public_key=? AND temporary_id=? AND state IN ('pending','unknown')").get(publicKey,providedId))throw new Error('Local acceptance requires a saved replenishment request.')
+    const amount=contribution??ccc.fixedPointFrom(config.acceptanceFundingCkb??'1000')
+    if(amount<ccc.fixedPointFrom('200')||amount>ccc.fixedPointFrom(config.acceptanceFundingCkb??'1000'))throw new Error('Local acceptance exceeds its approved contribution.')
     if(this.ledger.db.prepare('SELECT 1 FROM recipient_acceptances WHERE temporary_id=?').get(temporaryId))return
     const recipient=new FiberClient(config.rpcUrl,config.token)
     try{
@@ -76,7 +83,7 @@ export class TreasurySetup {
       if(!channels.some(c=>c.channel_id===temporaryId&&nodePublicKey(c.pubkey)===nodePublicKey(tap.pubkey)&&c.is_acceptor&&c.state.state_name==='NegotiatingFunding'))return
       if(!this.ledger.db.prepare("INSERT OR IGNORE INTO recipient_acceptances VALUES(?,?,'submitting',NULL)").run(temporaryId,publicKey).changes)return
       try{
-        const accepted=await recipient.call<{channel_id:string}>('accept_channel',{temporary_channel_id:temporaryId,funding_amount:ccc.numToHex(ccc.fixedPointFrom(config.acceptanceFundingCkb??'1000'))})
+        const accepted=await recipient.call<{channel_id:string}>('accept_channel',{temporary_channel_id:temporaryId,funding_amount:ccc.numToHex(amount)})
         this.ledger.db.prepare("UPDATE recipient_acceptances SET state='accepted',channel_id=? WHERE temporary_id=?").run(accepted.channel_id,temporaryId)
       }catch{this.ledger.db.prepare("UPDATE recipient_acceptances SET state='unknown' WHERE temporary_id=?").run(temporaryId)}
     }catch(error){this.ledger.db.prepare('UPDATE recipient_channels SET error=? WHERE public_key=?').run(error instanceof Error?error.message:'Local acceptance unavailable.',publicKey)}
@@ -117,7 +124,9 @@ export class TreasurySetup {
           // budget until an operator reconciles them. Separate processes share it.
           const count=Number(this.ledger.db.prepare("SELECT COUNT(*) AS count FROM recipient_channels WHERE amount<>'0' AND state<>'connecting'").get()!.count)
           const latest=this.ledger.db.prepare('SELECT state FROM recipient_channels WHERE public_key=?').get(publicKey)
-          if(count<this.maxChannels&&(!latest||latest.state==='connecting')){
+          const refill=this.ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
+          const otherOpening=this.ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE public_key<>? AND state IN ('opening','channel-pending','unknown')").get(publicKey)
+          if(!refill&&!otherOpening&&count<this.maxChannels&&(!latest||latest.state==='connecting')){
             this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'opening',NULL,NULL,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state='opening',amount=excluded.amount,error='',updated_at=excluded.updated_at").run(publicKey,String(this.channelFunding),Date.now());acquired=true
           }
           this.ledger.db.exec('COMMIT')
@@ -131,4 +140,11 @@ export class TreasurySetup {
       }
     }finally{this.running=false}
   }
+}
+
+export function liquidityTables(ledger:PaymentLedger){
+  ledger.db.exec(`CREATE TABLE IF NOT EXISTS liquidity_channel_jobs(id TEXT PRIMARY KEY,public_key TEXT NOT NULL,state TEXT NOT NULL,amount TEXT NOT NULL,temporary_id TEXT,channel_id TEXT,before_ids TEXT NOT NULL,created_at INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
+    CREATE UNIQUE INDEX IF NOT EXISTS one_liquidity_open ON liquidity_channel_jobs((1)) WHERE state IN ('opening','pending','unknown');
+    CREATE TABLE IF NOT EXISTS liquidity_goals(public_key TEXT PRIMARY KEY,target TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS liquidity_status(id INTEGER PRIMARY KEY CHECK(id=1),snapshot TEXT NOT NULL,checked_at INTEGER NOT NULL);`)
 }

@@ -9,6 +9,10 @@ import { verifyReleasedSalary } from './releases.ts'
 import { TreasuryDeposits } from './treasuryDeposits.ts'
 import { SalaryAdvances } from './advanceService.ts'
 import type { ReserveDeployment } from '../src/enforcedTreasury.ts'
+import {TreasurySetup} from './treasurySetup.ts'
+import {recipientConnections} from './recipientConnections.ts'
+import {LiquidityManager} from './liquidity.ts'
+import {liquidityPolicy} from './liquidityPolicy.ts'
 
 async function main() {
   const command = process.argv[2] ?? 'doctor', deploymentFile = process.env.TAP_RESERVE_DEPLOYMENT_FILE
@@ -51,7 +55,13 @@ async function main() {
     }
     const key = process.env.TAP_OPERATOR_FEE_PRIVATE_KEY || await readFile(process.env.TAP_OPERATOR_FEE_KEY_FILE || '.tap-runtime/fee.key', 'utf8').then(value => value.trim(), () => '')
     if (!key) throw new Error('A funded, separate operator fee wallet is required for reserve maintenance.')
-    const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger)
+    const policy=liquidityPolicy()
+    const setup=new TreasurySetup(client,deployment,fiber,ledger,await recipientConnections(),ccc.fixedPointFrom(process.env.TAP_CHANNEL_FUNDING_CKB||'1000'),Number(process.env.TAP_CHANNEL_LIMIT||'16'))
+    const liquidity=new LiquidityManager(setup,policy)
+    if(command==='liquidity') {console.log(JSON.stringify(await liquidity.inspect(),(_,value)=>typeof value==='bigint'?String(value):value,2));return}
+    if(command==='liquidity-once') {await liquidity.once(true);console.log(ledger.db.prepare('SELECT snapshot FROM liquidity_status WHERE id=1').get()?.snapshot);return}
+    if(command==='liquidity-retry'){await liquidity.retryFailed(process.argv[3]);console.log('Verified unfunded channel failure reconciled; funding budget retained.');return}
+    const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger,liquidity,policy)
     const deposits = new TreasuryDeposits(worker.signer, deployment, fiber, ledger)
     if (command === 'deposit-invoice') { console.log(JSON.stringify(await deposits.create(process.argv[3], process.argv[4], BigInt(process.argv[5])), null, 2)); return }
     if (command === 'deposit-status') {
@@ -61,14 +71,30 @@ async function main() {
     }
     if (command === 'deposit-rebroadcast') { console.log(await deposits.rebroadcast(process.argv[3])); return }
     if (command === 'rebroadcast') { console.log(await worker.rebroadcast(process.argv[3] as ccc.Hex)); return }
-    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, register, balance, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
+    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, liquidity, liquidity-once, liquidity-retry <job-id>, register, balance, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
+    let lastLiquidityNotice=''
     do {
       try { await worker.once() } catch (error) {
         if (command !== 'watch') throw error
         console.error(error instanceof Error ? error.message : 'Operator cycle failed; retrying without rebuilding pending transactions.')
       }
+      const status=ledger.db.prepare('SELECT snapshot FROM liquidity_status WHERE id=1').get()
+      if(status){const snapshot=JSON.parse(status.snapshot as string) as {message:string;pressure:boolean};if(snapshot.message!==lastLiquidityNotice){if(snapshot.pressure)console.error(`Tap liquidity: ${snapshot.message}`);lastLiquidityNotice=snapshot.message}}
       if (command === 'watch') await new Promise(resolve => setTimeout(resolve, 1000))
     } while (command === 'watch')
   } finally { ledger.close() }
 }
-main().catch(error => { console.error(error instanceof Error ? error.message : 'Tap runtime failed.'); process.exitCode = 1 })
+async function run(){
+  do{
+    try{await main();return}
+    catch(error){
+      console.error(error instanceof Error?error.message:'Tap runtime failed.')
+      if(process.argv[2]!=='watch'){process.exitCode=1;return}
+      // Genesis/deployment RPC can fail before the normal worker loop starts.
+      // Stay alive, reopen the same durable ledger and retry verification.
+      console.error('Tap worker startup deferred; retrying verification in five seconds.')
+      await new Promise(resolve=>setTimeout(resolve,5000))
+    }
+  }while(process.argv[2]==='watch')
+}
+void run()

@@ -1,12 +1,16 @@
 import { ccc } from '@ckb-ccc/core'
 import { buildReserveTransition, chainMedianTime, decodeReserve, reserveClock, transitionReserve, verifyReserveDeployment } from '../src/enforcedTreasury.ts'
 import type { ReserveCommand, ReserveDeployment } from '../src/enforcedTreasury.ts'
-import { FiberClient } from './fiber.ts'
+import { channelSpendable, FiberClient } from './fiber.ts'
+import type {FiberChannel} from './fiber.ts'
 import { PaymentLedger } from './ledger.ts'
 import { verifyReleasedSalary } from './releases.ts'
 import { TreasuryDeposits } from './treasuryDeposits.ts'
 import { SalaryAdvances } from './advanceService.ts'
 import {nodePublicKey} from '../src/treasuryRecipient.ts'
+import type {LiquidityManager} from './liquidity.ts'
+import {liquidityPolicy,reimbursementAmount} from './liquidityPolicy.ts'
+import type {LiquidityPolicy} from './liquidityPolicy.ts'
 
 export async function verifyNode(client: ccc.Client, fiber: FiberClient) {
   const info = await fiber.call<{ chain_hash?: string; channel_count?: string }>('node_info')
@@ -16,7 +20,7 @@ export async function verifyNode(client: ccc.Client, fiber: FiberClient) {
 }
 
 export class ReleaseWorker {
-  constructor(readonly signer: ccc.Signer, readonly deployment: ReserveDeployment, readonly fiber: FiberClient, readonly ledger: PaymentLedger) {
+  constructor(readonly signer: ccc.Signer, readonly deployment: ReserveDeployment, readonly fiber: FiberClient, readonly ledger: PaymentLedger,readonly liquidity?:LiquidityManager,readonly policy:LiquidityPolicy=liquidityPolicy()) {
     ledger.db.exec(`CREATE TABLE IF NOT EXISTS chain_jobs(hash TEXT PRIMARY KEY, treasury TEXT NOT NULL, state_ref TEXT NOT NULL, raw TEXT NOT NULL, claim_amount TEXT NOT NULL, status TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS node_balance_checks(public_key TEXT NOT NULL,owner TEXT NOT NULL,checked_at INTEGER NOT NULL,PRIMARY KEY(public_key,owner));
       CREATE UNIQUE INDEX IF NOT EXISTS one_active_state ON chain_jobs(treasury) WHERE status NOT IN ('done','rejected');`)
@@ -42,16 +46,19 @@ export class ReleaseWorker {
     for(const entry of this.ledger.db.prepare('SELECT treasury FROM registered').all()) {
       try{await advances.refresh(entry.treasury as string)}catch(error){console.error(`Salary ${entry.treasury}: ${error instanceof Error?error.message:'verification unavailable'}`)}
     }
+    try{await this.liquidity?.once()}catch(error){console.error(`Liquidity: ${error instanceof Error?error.message:'refresh deferred'}`)}
     for (const payment of this.ledger.db.prepare("SELECT hash FROM payments WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatch(this.fiber, payment.hash as string)
     for (const job of this.ledger.db.prepare("SELECT id FROM salary_deliveries WHERE status IN ('reserved','submitting','pending','unknown')").all()) await this.ledger.dispatchSalary(this.fiber, job.id as string)
     for(const account of this.ledger.db.prepare("SELECT treasury,owner,public_key FROM earning_accounts WHERE frozen=0 AND public_key<>''").all()) {
       try {
         if(!this.ledger.db.prepare('SELECT 1 FROM node_balance_checks WHERE public_key=? AND owner=?').get(account.public_key,account.owner))continue
-        const {channels}=await this.fiber.call<{channels:{pubkey:string;state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean}[]}>('list_channels',{})
-        if(!channels.some(c=>nodePublicKey(c.pubkey)===account.public_key&&c.state.state_name==='ChannelReady'&&c.enabled&&!c.funding_udt_type_script&&!(c.is_one_way&&c.is_acceptor)))continue
+        const {channels}=await this.fiber.call<{channels:FiberChannel[]}>('list_channels',{})
+        // FNN 0.10.1 keysend is single-part. Drain a backlog as distinct,
+        // recoverable payments that each fit one ready direct channel.
+        const usable=channels.filter(c=>nodePublicKey(c.pubkey)===account.public_key).reduce((largest,c)=>{const value=channelSpendable(c);return value>largest?value:largest},0n)
         const amount=this.ledger.balance(account.treasury as string,account.owner as string)
-        if(amount<=0n||await this.fiber.outboundCKB()<amount+amount/1000n)continue
-        const job=this.ledger.reserveEarnedSalary(account.treasury as string,account.owner as string)
+        if(amount<=0n||usable<=0n)continue
+        const job=this.ledger.reserveEarnedSalary(account.treasury as string,account.owner as string,usable*1000n/1001n)
         await this.ledger.dispatchSalary(this.fiber,job.id as string)
       }catch(error){if(error instanceof Error && /uncertain|No earned salary|liquidity limit|Refresh the verified|retry is waiting/.test(error.message))continue;throw error}
     }
@@ -59,6 +66,7 @@ export class ReleaseWorker {
     await deposits.once(!this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get())
     if (deposits.active() || this.ledger.db.prepare("SELECT 1 FROM chain_jobs WHERE status NOT IN ('done','rejected')").get()) return
     const now = await chainMedianTime(client)
+    const pressure=this.liquidity?.pressure??(await this.fiber.outboundCKB()<this.policy.nodeLow)
     const prefix = ccc.Script.from({ codeHash: this.deployment.codeHash, hashType: 'data1', args: '0x' })
     let scanned = 0
     for await (const cell of client.findCellsOnChain({ script: prefix, scriptType: 'type', scriptSearchMode: 'prefix', withData: true })) {
@@ -71,18 +79,20 @@ export class ReleaseWorker {
       const clock = reserveClock(state), minimum = BigInt(ccc.CellOutput.from({ lock: funding, capacity: 0n }).occupiedSize) * 100_000_000n
       let deposit:ccc.Cell|undefined
       for await(const candidate of client.findCellsOnChain({script:cell.cellOutput.lock,scriptType:'lock',scriptSearchMode:'exact',withData:true}))if(!candidate.cellOutput.type&&candidate.outputData==='0x'){deposit=candidate;break}
-      // Normal salary can be advanced without an on-chain write every interval.
-      // Settle earlier accrual before top-ups, and always settle a final remainder.
+      // Only successful delivered payments may be reimbursed. Normal salary
+      // still advances continuously between weekly/low-liquidity settlements.
       if(state.flow.balance>0n && clock && clock.through+clock.interval<=now){
         const projected=transitionReserve(state,{kind:'accrue',steps:4096},now)
-        if(!state.flow.funded||deposit||projected.flow.credit>=minimum||projected.flow.balance===0n)command={kind:'accrue',steps:4096}
+        if(!state.flow.funded||deposit||reimbursementAmount(this.ledger,projected,treasury,minimum,pressure,this.policy)>0n||projected.flow.balance===0n)command={kind:'accrue',steps:4096}
       }
-      if(!command && state.flow.credit>0n && (state.flow.credit>=minimum||state.flow.balance===0n))command={kind:'claim',amount:state.flow.credit}
+      const reimbursement=reimbursementAmount(this.ledger,state,treasury,minimum,pressure,this.policy)
+      if(!command&&reimbursement>0n)command={kind:'claim',amount:reimbursement}
       if(!command && deposit)command={kind:'deposit',cell:deposit,confirmedAt:0n}
       if (!command) continue
       let prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment,{fundMinimum:true})
-      if (command.kind === 'accrue' && prepared.after.flow.credit>0n && (prepared.after.flow.credit >= minimum||prepared.after.flow.balance===0n)) {
-        command = { ...command, claim: prepared.after.flow.credit }
+      const accruedReimbursement=command.kind==='accrue'?reimbursementAmount(this.ledger,prepared.after,treasury,minimum,pressure,this.policy):0n
+      if (command.kind === 'accrue' && accruedReimbursement>0n) {
+        command = { ...command, claim: accruedReimbursement }
         prepared = await buildReserveTransition(this.signer, cell, command, funding, this.deployment,{fundMinimum:true})
       }
       const expectedHash = prepared.transaction.hash()

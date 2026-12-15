@@ -1,18 +1,25 @@
-import { isFundingPlan } from './treasury'
+import { formatAmount,isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
 import { paymentForBalance } from './treasuryFlow'
+import {estimateLifetime} from './treasuryLifetime'
 import type { LifetimeEstimate } from './treasuryLifetime'
+import type {TreasuryActivity} from './treasuryActivity'
 
 export function compactNumber(value: number, decimals = 1): string {
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: decimals }).format(value)
 }
 
-export function usdValue(amount: bigint | undefined, usdPerCkb?: number): { text: string; pending: boolean } {
-  if (amount === 0n) return { text: '0', pending: false }
-  if (amount === undefined || amount < 0n || !usdPerCkb || !Number.isFinite(usdPerCkb) || usdPerCkb < 0) return { text: '0', pending: true }
-  const value = Number(amount) / 100_000_000 * usdPerCkb
-  if (!Number.isFinite(value)) return { text: '0', pending: true }
-  return { text: value > 0 && value < .01 ? '<0.01' : compactNumber(value, value < 1000 ? 2 : 1), pending: false }
+export function ckbValue(amount:bigint):string {
+  if(amount<0n)throw new Error('CKB value cannot be negative.')
+  return amount<1000n*100_000_000n?formatAmount(amount):compactNumber(Number(amount)/100_000_000)
+}
+
+export function activityLifetime(plan:TreasuryPlan,activity:TreasuryActivity):LifetimeEstimate {
+  const balance=BigInt(activity.remainingSalary)
+  if(activity.phase==='fallback'&&isFundingPlan(plan)&&balance>0n){
+    return estimateLifetime({...plan,initialDeposit:String(balance),payment:activity.payment,interval:activity.interval,savings:{mode:'dynamic',curve:'linear',minimum:'1'}},balance)
+  }
+  return estimateLifetime(plan,balance)
 }
 
 export function paymentChange(plan: TreasuryPlan, remaining?: bigint, actualPayment?: bigint): string {

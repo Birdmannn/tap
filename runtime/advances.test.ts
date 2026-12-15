@@ -72,6 +72,24 @@ test('automatic node delivery sends the full 5 then 4 CKB; operator fees do not 
   assert.deepEqual(f.calls,['send_payment','send_payment'])
  }finally{ledger.close()}
 })
+test('large earned backlogs are paid in bounded batches instead of stalling above the advance limit',async()=>{
+ const ledger=new PaymentLedger(':memory:',ckb('1000')),f=node(),recipient={mode:'node' as const,publicKey}
+ try{
+  ledger.observe(proof(ckb('2000'),0n,recipient))
+  const first=ledger.reserveEarnedSalary('t','a',ckb('300'))
+  assert.equal(first.amount,String(ckb('300')))
+  await ledger.dispatchSalary(f.fiber,first.id as string)
+  const next=ledger.reserveEarnedSalary('t','a')
+  assert.ok(BigInt(next.amount as string)>ckb('600')&&BigInt(next.amount as string)<ckb('700'))
+  await ledger.dispatchSalary(f.fiber,next.id as string)
+  assert.ok(ledger.exposure()<=ckb('1000'))
+  const delivered=ledger.deliverySummary('t','a').delivered
+  ledger.credit({id:'weekly',treasury:'t',owner:'a',amount:delivered,recipient})
+  const resumed=ledger.reserveEarnedSalary('t','a')
+  assert.ok(BigInt(resumed.amount as string)>ckb('900'))
+  assert.notEqual(resumed.id,next.id)
+ }finally{ledger.close()}
+})
 test('advance cap and owner boundaries survive concurrent database connections and restart',()=>{
  const dir=mkdtempSync(join(tmpdir(),'tap-advances-')),file=join(dir,'ledger.sqlite'),a=new PaymentLedger(file,ckb('5')),b=new PaymentLedger(file,ckb('5'))
  try{

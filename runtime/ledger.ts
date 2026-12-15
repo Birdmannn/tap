@@ -22,6 +22,18 @@ export class PaymentLedger {
     if (!this.db.prepare('PRAGMA table_info(salary_deliveries)').all().some(column=>column.name==='sponsored')) this.db.exec('ALTER TABLE salary_deliveries ADD COLUMN sponsored INTEGER NOT NULL DEFAULT 0')
     if (!this.db.prepare('PRAGMA table_info(salary_deliveries)').all().some(column=>column.name==='updated_at')) this.db.exec('ALTER TABLE salary_deliveries ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0')
     this.db.exec(`CREATE TABLE IF NOT EXISTS earning_accounts(treasury TEXT PRIMARY KEY,owner TEXT NOT NULL,entitled TEXT NOT NULL,public_key TEXT NOT NULL,anchor TEXT NOT NULL,block_hash TEXT NOT NULL,chain_time TEXT NOT NULL,verified_at INTEGER NOT NULL,frozen INTEGER NOT NULL DEFAULT 0);`)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS wallet_transfers(id TEXT PRIMARY KEY,owner TEXT NOT NULL,owner_address TEXT NOT NULL,source TEXT NOT NULL,kind TEXT NOT NULL,destination TEXT NOT NULL,amount TEXT NOT NULL,max_fee TEXT NOT NULL,hash TEXT,fee TEXT,status TEXT NOT NULL,succeeded_at INTEGER NOT NULL DEFAULT 0);
+      CREATE UNIQUE INDEX IF NOT EXISTS wallet_invoice_once ON wallet_transfers(source,destination) WHERE kind='invoice';
+      CREATE TABLE IF NOT EXISTS wallet_allocations(id TEXT NOT NULL,treasury TEXT NOT NULL,owner TEXT NOT NULL,amount TEXT NOT NULL,max_fee TEXT NOT NULL,fee TEXT NOT NULL DEFAULT '0',PRIMARY KEY(id,treasury));
+      CREATE TABLE IF NOT EXISTS wallet_receipts(id TEXT PRIMARY KEY,owner TEXT NOT NULL,source TEXT NOT NULL,amount TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,preimage TEXT NOT NULL,invoice TEXT,status TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS wallet_onchain_receipts(outpoint TEXT PRIMARY KEY,owner TEXT NOT NULL,amount TEXT NOT NULL,block_hash TEXT NOT NULL,block_number TEXT NOT NULL,valid INTEGER NOT NULL);`)
+    for (const table of ['payments','salary_deliveries']) {
+      if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some(column=>column.name==='succeeded_at')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN succeeded_at INTEGER NOT NULL DEFAULT 0`)
+      // Old successful rows have no reliable timestamp. Start their weekly
+      // clock at migration; liquidity/exhaustion can still settle them early.
+      this.db.prepare(`UPDATE ${table} SET succeeded_at=? WHERE status='succeeded' AND succeeded_at=0`).run(Date.now())
+      this.db.exec(`CREATE INDEX IF NOT EXISTS ${table}_settlements ON ${table}(treasury,owner,status)`)
+    }
   }
   private atomic<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
@@ -51,9 +63,25 @@ export class PaymentLedger {
     for (const row of this.db.prepare('SELECT amount,max_fee,fee,status,sponsored FROM salary_deliveries WHERE treasury=? AND owner=?').all(treasury, owner)) {
       if (row.status !== 'failed') balance -= BigInt(row.amount as string) + (row.sponsored ? 0n : BigInt((row.status === 'succeeded' ? row.fee : row.max_fee) as string))
     }
+    balance-=this.walletOutflow(treasury,owner)
     return balance
   }
   released(treasury: string,owner: string) { return this.db.prepare('SELECT amount FROM releases WHERE treasury=? AND owner=?').all(treasury,owner).reduce((sum,row)=>sum+BigInt(row.amount as string),0n) }
+  deliverySummary(treasury:string,owner:string,released=this.released(treasury,owner)) {
+    const rows=this.db.prepare("SELECT hash,amount,fee,0 AS sponsored,succeeded_at FROM payments WHERE treasury=? AND owner=? AND status='succeeded' UNION ALL SELECT hash,amount,fee,sponsored,succeeded_at FROM salary_deliveries WHERE treasury=? AND owner=? AND status='succeeded' UNION ALL SELECT t.hash,a.amount,a.fee,0 AS sponsored,t.succeeded_at FROM wallet_allocations a JOIN wallet_transfers t ON t.id=a.id WHERE a.treasury=? AND a.owner=? AND t.status='succeeded' ORDER BY succeeded_at").all(treasury,owner,treasury,owner,treasury,owner)
+    let delivered=0n,principal=0n,covered=released,oldest:number|undefined
+    const hashes=new Set<string>()
+    for(const row of rows){
+      if(typeof row.hash!=='string'||!/^0x[0-9a-f]{64}$/i.test(row.hash)||hashes.has(row.hash)||row.fee===null)throw new Error('Successful payout history needs reconciliation before reimbursement.')
+      hashes.add(row.hash)
+      const amount=BigInt(row.amount as string)+(row.sponsored?0n:BigInt(row.fee as string))
+      principal+=BigInt(row.amount as string)
+      delivered+=amount
+      if(covered>=amount)covered-=amount
+      else {oldest??=Number(row.succeeded_at)||Date.now();covered=0n}
+    }
+    return {delivered,principal,unreimbursed:delivered>released?delivered-released:0n,oldest}
+  }
   freeze(treasury: string) { this.db.prepare('UPDATE earning_accounts SET frozen=1 WHERE treasury=?').run(treasury) }
   observe(earned: VerifiedEarnings) {
     if(earned.entitled<earned.released || earned.released<0n)throw new Error('Invalid earned salary proof.')
@@ -77,7 +105,28 @@ export class PaymentLedger {
   private outflow(treasury:string,owner:string) {
     let total=0n
     for(const table of ['payments','salary_deliveries'])for(const row of this.db.prepare(`SELECT amount,max_fee,fee,status FROM ${table} WHERE treasury=? AND owner=?`).all(treasury,owner))if(row.status!=='failed')total+=BigInt(row.amount as string)+BigInt((row.status==='succeeded'?row.fee:row.max_fee) as string)
-    return total
+    return total+this.walletOutflow(treasury,owner)
+  }
+  private walletOutflow(treasury:string,owner:string){return this.db.prepare("SELECT a.amount,a.max_fee,a.fee,t.status FROM wallet_allocations a JOIN wallet_transfers t ON t.id=a.id WHERE a.treasury=? AND a.owner=? AND t.status<>'failed'").all(treasury,owner).reduce((sum,row)=>sum+BigInt(row.amount as string)+BigInt((row.status==='succeeded'?row.fee:row.max_fee) as string),0n)}
+  walletCredit(owner:string){
+    const received=this.db.prepare("SELECT amount FROM wallet_receipts WHERE owner=? AND source='tap' AND status='paid'").all(owner).reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
+    const onchain=this.db.prepare('SELECT amount FROM wallet_onchain_receipts WHERE owner=? AND valid=1').all(owner).reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
+    return received+onchain-this.walletOutflow('',owner)
+  }
+  // Caller holds BEGIN IMMEDIATE and has inserted the durable transfer row.
+  allocateWallet(id:string,owner:string,amount:bigint,maxFee:bigint,treasuries:string[]){
+    let principal=amount,fees=maxFee
+    for(const treasury of ['',...treasuries]){
+      if(principal+fees===0n)break
+      if(treasury){this.fresh(treasury,owner);if(this.db.prepare('SELECT public_key FROM earning_accounts WHERE treasury=? AND owner=?').get(treasury,owner)?.public_key)throw new Error('Personal-node salary cannot be spent through Tap’s shared wallet.')}
+      const available=treasury?this.balance(treasury,owner):this.walletCredit(owner)
+      if(available<=0n)continue
+      const part=available<principal?available:principal,left=available-part,fee=left<fees?left:fees
+      if(treasury)this.allowAdvance(treasury,owner,part+fee)
+      this.db.prepare('INSERT INTO wallet_allocations(id,treasury,owner,amount,max_fee) VALUES(?,?,?,?,?)').run(id,treasury,owner,String(part),String(fee))
+      principal-=part;fees-=fee
+    }
+    if(principal+fees>0n)throw new Error('Insufficient spendable CKB, including the maximum routing fee.')
   }
   exposure() {
     let result=0n
@@ -101,6 +150,7 @@ export class PaymentLedger {
         this.db.prepare('UPDATE intents SET used=1 WHERE nonce=?').run(nonce)
       }
       const prior = this.payment(hash)
+      if(this.db.prepare('SELECT 1 FROM wallet_transfers WHERE hash=? OR (kind=\'invoice\' AND destination=?)').get(hash,invoice))throw new Error('This invoice is already reserved by a wallet payment.')
       if (prior) {
         if (prior.owner !== owner || prior.treasury !== treasury || prior.invoice !== invoice || prior.amount !== String(amount) || prior.max_fee !== String(maxFee)) throw new Error('Invoice has already been used for a different payment.')
         return prior
@@ -108,7 +158,7 @@ export class PaymentLedger {
       if (this.uncertain(treasury, owner)) throw new Error('Reconcile the uncertain payment before creating another.')
       if (this.balance(treasury, owner) < amount + maxFee) throw new Error('Insufficient released salary, including the maximum routing fee.')
       this.allowAdvance(treasury,owner,amount+maxFee)
-      this.db.prepare("INSERT INTO payments VALUES(?,?,?,?,?,?,NULL,'reserved')").run(hash, treasury, owner, invoice, String(amount), String(maxFee))
+      this.db.prepare("INSERT INTO payments(hash,treasury,owner,invoice,amount,max_fee,fee,status) VALUES(?,?,?,?,?,?,NULL,'reserved')").run(hash, treasury, owner, invoice, String(amount), String(maxFee))
       return this.payment(hash)!
     })
   }
@@ -134,7 +184,7 @@ export class PaymentLedger {
       return this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(receipt)!
     })
   }
-  reserveEarnedSalary(treasury:string,owner:string) {
+  reserveEarnedSalary(treasury:string,owner:string,maximumAmount?:bigint) {
     return this.atomic(()=>{
       this.fresh(treasury,owner)
       const account=this.db.prepare('SELECT * FROM earning_accounts WHERE treasury=? AND owner=?').get(treasury,owner)
@@ -148,7 +198,12 @@ export class PaymentLedger {
       if(prior?.status==='failed' && Date.now()-Number(prior.updated_at)<Math.min(60_000,1000*2**Math.min(jobs.length,6)))throw new Error('Automatic salary retry is waiting for its backoff.')
       const id=jobs.length?`${base}:retry:${jobs.length}`:base
       if(this.uncertain(treasury,owner))throw new Error('Reconcile the uncertain payment before creating another.')
-      const amount=this.balance(treasury,owner),maxFee=amount/1000n
+      const prefunded=this.released(treasury,owner)-this.outflow(treasury,owner)
+      const headroom=this.advanceLimit-this.exposure()+(prefunded>0n?prefunded:0n)
+      let capacity=headroom>0n?headroom*1000n/1001n:0n
+      if(maximumAmount!==undefined&&capacity>maximumAmount)capacity=maximumAmount
+      const available=this.balance(treasury,owner),amount=available<capacity?available:capacity,maxFee=amount/1000n
+      if(available>0n&&amount<=0n)throw new Error('Tap advance liquidity limit reached; awaiting reimbursement.')
       if(amount<=0n)throw new Error('No earned salary is available.')
       this.allowAdvance(treasury,owner,amount+maxFee)
       this.db.prepare("INSERT INTO salary_deliveries(id,treasury,owner,public_key,amount,max_fee,hash,fee,status,sponsored) VALUES(?,?,?,?,?,?,NULL,NULL,'reserved',1)").run(id,treasury,owner,account.public_key,String(amount),String(maxFee))
@@ -167,7 +222,7 @@ export class PaymentLedger {
       if (!result || !/^0x[0-9a-f]{64}$/i.test(result.payment_hash) || (job.hash && result.payment_hash !== job.hash) || !/^0x[0-9a-f]+$/i.test(result.fee) || BigInt(result.fee) > BigInt(job.max_fee as string)) throw new Error('Uncertain automatic salary outcome.')
       const status = ['Success','Succeeded'].includes(result.status) ? 'succeeded' : result.status === 'Failed' ? 'failed' : ['Created','Inflight','InFlight'].includes(result.status) ? 'pending' : 'unknown'
       if (status === 'unknown' || (status === 'failed' && BigInt(result.fee) !== 0n)) throw new Error('Uncertain automatic salary fee/status.')
-      this.db.prepare("UPDATE salary_deliveries SET hash=?,fee=?,status=?,updated_at=? WHERE id=? AND status NOT IN ('succeeded','failed')").run(result.payment_hash, String(BigInt(result.fee)), status, Date.now(), id)
+      this.db.prepare("UPDATE salary_deliveries SET hash=?,fee=?,status=?,updated_at=?,succeeded_at=CASE WHEN ?='succeeded' AND succeeded_at=0 THEN ? ELSE succeeded_at END WHERE id=? AND status NOT IN ('succeeded','failed')").run(result.payment_hash, String(BigInt(result.fee)), status, Date.now(),status,Date.now(), id)
     } catch { this.db.prepare("UPDATE salary_deliveries SET status='unknown' WHERE id=? AND status NOT IN ('succeeded','failed')").run(id) }
     return this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(id)!
   }
@@ -177,7 +232,7 @@ export class PaymentLedger {
     const status = ['Success', 'Succeeded'].includes(result.status) ? 'succeeded' : result.status === 'Failed' ? 'failed' : ['Created', 'Inflight', 'InFlight'].includes(result.status) ? 'pending' : 'unknown'
     if (status === 'failed' && BigInt(result.fee) !== 0n) throw new Error('Failed payment reported a nonzero fee; manual reconciliation is required.')
     if (['succeeded', 'failed'].includes(payment.status) && payment.status !== status) throw new Error('Conflicting terminal Fiber payment status.')
-    this.db.prepare('UPDATE payments SET status=?,fee=? WHERE hash=?').run(status, String(BigInt(result.fee)), hash)
+    this.db.prepare("UPDATE payments SET status=?,fee=?,succeeded_at=CASE WHEN ?='succeeded' AND succeeded_at=0 THEN ? ELSE succeeded_at END WHERE hash=?").run(status, String(BigInt(result.fee)),status,Date.now(), hash)
   }
   async dispatch(fiber: FiberClient, hash: string) {
     // Durable reservation and CAS happen before the side effect. Unknown outcomes

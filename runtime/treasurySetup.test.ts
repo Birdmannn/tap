@@ -86,15 +86,15 @@ test('dial acknowledgment does not open a channel until the peer handshake is ob
 test('approved local acceptance accepts only the saved Tap request once, including after a lost reply',async()=>{
  const {createServer}=await import('node:http'),{once}=await import('node:events')
  const f=fixture(),temporary=`0x${'66'.repeat(32)}`,tapKey='0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5',chain=`0x${'99'.repeat(32)}`
- let accepted=0,wrongPeer=true
+ let accepted=0,wrongPeer=true,incomingId=temporary,expectedFunding=1000n*100_000_000n
  const server=createServer((req,res)=>{void(async()=>{
   let raw='';for await(const chunk of req)raw+=chunk
   const {id,method,params}=JSON.parse(raw)
   let result:unknown
   if(method==='node_info')result={pubkey:key,chain_hash:chain}
-  else if(method==='list_channels')result={channels:[{channel_id:temporary,pubkey:wrongPeer?key:tapKey,is_acceptor:true,state:{state_name:'NegotiatingFunding'}}]}
+  else if(method==='list_channels')result={channels:[{channel_id:incomingId,pubkey:wrongPeer?key:tapKey,is_acceptor:true,state:{state_name:'NegotiatingFunding'}}]}
   else if(method==='accept_channel'){
-   accepted++;assert.equal(params[0].temporary_channel_id,temporary);assert.equal(BigInt(params[0].funding_amount),1000n*100_000_000n)
+   accepted++;assert.equal(params[0].temporary_channel_id,incomingId);assert.equal(BigInt(params[0].funding_amount),expectedFunding)
    res.destroy();return
   }else throw new Error('Unexpected method')
   res.end(JSON.stringify({jsonrpc:'2.0',id,result}))
@@ -110,5 +110,11 @@ test('approved local acceptance accepts only the saved Tap request once, includi
   await setup.once();assert.equal(accepted,1)
   await setup.once();assert.equal(accepted,1)
   assert.equal(f.ledger.db.prepare('SELECT state FROM recipient_acceptances').get()!.state,'unknown')
+  incomingId=`0x${'77'.repeat(32)}`;expectedFunding=200n*100_000_000n
+  await assert.rejects(setup.acceptLocal(key,incomingId,expectedFunding),/saved replenishment/)
+  f.ledger.db.prepare("INSERT INTO liquidity_channel_jobs VALUES('refill',?,'pending',?,?,NULL,'[]',?,'')").run(key,String(1000n*100_000_000n),incomingId,Date.now())
+  await setup.acceptLocal(key,incomingId,expectedFunding)
+  assert.equal(accepted,2)
+  await setup.acceptLocal(key,incomingId,expectedFunding);assert.equal(accepted,2,'uncertain acceptance is not repeated')
  }finally{f.ledger.close();server.close();server.closeAllConnections();await once(server,'close')}
 })

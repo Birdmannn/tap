@@ -5,6 +5,10 @@ import {FiberClient} from './fiber.ts'
 import {TreasurySetup} from './treasurySetup.ts'
 import {nodePublicKey} from '../src/treasuryRecipient.ts'
 
+export const NODE_READ_IDLE_MS=7*86400_000
+const RENEW_INTERVAL_MS=5*60_000
+export class NodeReadAuthorizationError extends Error {}
+
 export class NodeBalances {
   constructor(readonly setup:TreasurySetup,readonly origin:string){
     setup.ledger.db.exec(`CREATE TABLE IF NOT EXISTS node_read_intents(nonce TEXT PRIMARY KEY,message TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
@@ -40,7 +44,7 @@ export class NodeBalances {
     if(nodePublicKey(info.pubkey)!==profile.publicKey||info.chain_hash!==(await this.setup.client.getHeaderByNumberNoCache(0))?.hash)throw new Error('The node read connection has the wrong identity or network.')
     // Completion requires an actual successful balance read, not just node_info.
     await fiber.outboundCKB()
-    const token=randomBytes(32).toString('hex'),expiresAt=Date.now()+15*60_000,hash=createHash('sha256').update(token).digest('hex')
+    const token=randomBytes(32).toString('hex'),expiresAt=Date.now()+NODE_READ_IDLE_MS,hash=createHash('sha256').update(token).digest('hex')
     db.exec('BEGIN IMMEDIATE')
     try{
       const granted=db.prepare('SELECT owner FROM node_read_owners WHERE public_key=?').get(profile.publicKey)
@@ -54,16 +58,36 @@ export class NodeBalances {
     }catch(error){db.exec('ROLLBACK');throw error}
     return {token,expiresAt,publicKey:profile.publicKey}
   }
+  revoke(token:string){
+    if(!/^[0-9a-f]{64}$/.test(token))throw new NodeReadAuthorizationError('A valid node read session is required.')
+    // The bearer can revoke only itself. Do not remove the standing salary
+    // destination/owner grant or another browser's balance-read sessions.
+    this.setup.ledger.db.prepare('DELETE FROM node_read_sessions WHERE hash=?').run(createHash('sha256').update(token).digest('hex'))
+  }
   async balance(owner:string,publicKey:string,token:string){
+    if(!/^[0-9a-f]{64}$/.test(token))throw new NodeReadAuthorizationError('Connect your node to authorize balance reading.')
     const hash=createHash('sha256').update(token).digest('hex')
-    const session=this.setup.ledger.db.prepare('SELECT chain_hash FROM node_read_sessions WHERE hash=? AND owner=? AND public_key=? AND expires>?').get(hash,owner,publicKey,Date.now())
-    if(!/^[0-9a-f]{64}$/.test(token)||!session)throw new Error('Connect your node to authorize balance reading.')
-    const profile=this.profile(publicKey),fiber=new FiberClient(profile.rpcUrl,profile.token)
-    if((profile.ownerLockHash&&profile.ownerLockHash!==owner)||(!profile.ownerLockHash&&!profile.allowLocalOwnerEnrollment)||this.setup.ledger.db.prepare('SELECT owner FROM node_read_owners WHERE public_key=?').get(publicKey)?.owner!==owner)throw new Error('Node read authorization changed; reconnect with the approved owner.')
+    const session=this.setup.ledger.db.prepare('SELECT chain_hash,expires FROM node_read_sessions WHERE hash=? AND owner=? AND public_key=? AND expires>?').get(hash,owner,publicKey,Date.now())
+    if(!session)throw new NodeReadAuthorizationError('Connect your node to authorize balance reading.')
+    const profile=this.setup.connections.find(c=>c.publicKey===publicKey)
+    if(!profile||(profile.ownerLockHash&&profile.ownerLockHash!==owner)||(!profile.ownerLockHash&&!profile.allowLocalOwnerEnrollment)||this.setup.ledger.db.prepare('SELECT owner FROM node_read_owners WHERE public_key=?').get(publicKey)?.owner!==owner){this.revoke(token);throw new NodeReadAuthorizationError('Node read authorization changed; reconnect with the approved owner.')}
+    const fiber=new FiberClient(profile.rpcUrl,profile.token)
     const info=await fiber.call<{pubkey:string;chain_hash:string}>('node_info')
-    if(nodePublicKey(info.pubkey)!==publicKey||info.chain_hash!==session.chain_hash)throw new Error('Node identity or network changed; balance is unavailable.')
+    if(nodePublicKey(info.pubkey)!==publicKey||info.chain_hash!==session.chain_hash){this.revoke(token);throw new NodeReadAuthorizationError('Node identity or network changed; reconnect with the approved node.')}
     const amount=await fiber.outboundCKB()
-    this.setup.ledger.db.prepare('INSERT INTO node_balance_checks VALUES(?,?,?) ON CONFLICT(public_key,owner) DO UPDATE SET checked_at=excluded.checked_at').run(publicKey,owner,Date.now())
-    return {source:publicKey,amount:String(amount),asset:'ckb',updatedAt:Date.now()}
+    const db=this.setup.ledger.db,now=Date.now()
+    db.exec('BEGIN IMMEDIATE')
+    let expiresAt:number
+    try{
+      // Recheck after RPC: logout/revocation during a slow node read must not
+      // recreate the session, extend it, or return that private balance.
+      const current=db.prepare('SELECT expires FROM node_read_sessions WHERE hash=? AND owner=? AND public_key=? AND expires>?').get(hash,owner,publicKey,now)
+      if(!current||db.prepare('SELECT owner FROM node_read_owners WHERE public_key=?').get(publicKey)?.owner!==owner)throw new NodeReadAuthorizationError('Connect your node to authorize balance reading.')
+      expiresAt=Number(current.expires)
+      if(expiresAt<now+NODE_READ_IDLE_MS-RENEW_INTERVAL_MS){expiresAt=now+NODE_READ_IDLE_MS;db.prepare('UPDATE node_read_sessions SET expires=? WHERE hash=?').run(expiresAt,hash)}
+      db.prepare('INSERT INTO node_balance_checks VALUES(?,?,?) ON CONFLICT(public_key,owner) DO UPDATE SET checked_at=excluded.checked_at').run(publicKey,owner,now)
+      db.exec('COMMIT')
+    }catch(error){db.exec('ROLLBACK');throw error}
+    return {source:publicKey,amount:String(amount),asset:'ckb',updatedAt:now,sessionExpiresAt:expiresAt}
   }
 }

@@ -2,6 +2,12 @@ import { ccc } from '@ckb-ccc/core'
 
 export interface FiberPayment { payment_hash: string; status: 'Created' | 'Inflight' | 'InFlight' | 'Success' | 'Succeeded' | 'Failed'; fee: string; failed_error?: string | null }
 export interface FiberInvoice { currency: string; amount?: string | null; data: { payment_hash: string; timestamp: string; attrs: Record<string, unknown>[] } }
+export interface FiberChannel {channel_id:string;pubkey:string;state:{state_name:string;state_flags?:string};enabled:boolean;local_balance:string;offered_tlc_balance:string;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;created_at?:string;channel_outpoint?:string|null;failure_detail?:string|null}
+export function channelSpendable(channel:FiberChannel){
+  if(channel.state.state_name!=='ChannelReady'||!channel.enabled||channel.funding_udt_type_script||(channel.is_one_way&&channel.is_acceptor))return 0n
+  const balance=BigInt(channel.local_balance)-BigInt(channel.offered_tlc_balance)
+  return balance>0n?balance:0n
+}
 
 // Server-side only. FNN RPC credentials must never enter VITE_ configuration.
 export class FiberClient {
@@ -41,12 +47,8 @@ export class FiberClient {
   }
   get(hash: string) { return this.call<FiberPayment>('get_payment', { payment_hash: hash }) }
   async outboundCKB() {
-    const {channels}=await this.call<{channels:{state:{state_name:string};enabled:boolean;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;local_balance:string;offered_tlc_balance:string}[]}>('list_channels',{})
-    return channels.reduce((sum,channel)=>{
-      if(channel.state.state_name!=='ChannelReady'||!channel.enabled||channel.funding_udt_type_script||(channel.is_one_way&&channel.is_acceptor))return sum
-      const balance=BigInt(channel.local_balance)-BigInt(channel.offered_tlc_balance)
-      return sum+(balance>0n?balance:0n)
-    },0n)
+    const {channels}=await this.call<{channels:FiberChannel[]}>('list_channels',{})
+    return channels.reduce((sum,channel)=>sum+channelSpendable(channel),0n)
   }
   keysend(publicKey: string, reference: string, amount: bigint, maxFee: bigint) {
     // FNN 0.10.1 generates its own keysend hash and rejects a supplied hash.

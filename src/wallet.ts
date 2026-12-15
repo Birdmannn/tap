@@ -1,4 +1,5 @@
 import {forgetNodeReads} from './nodeReadSession'
+import {revokeNodeRead} from './depositApi'
 import { ccc } from '@ckb-ccc/core'
 import { JoyId } from '@ckb-ccc/joy-id'
 import { JoyIdA } from '@ckb-ccc/joy-id/advanced'
@@ -108,9 +109,12 @@ export function useJoyId() {
     ++generation.current
     setError('')
     setNotice('')
+    // Clear before awaiting anything so a slow read cannot restore the grant.
+    // Server revocation is best effort when the device is offline.
+    const nodeReads=forgetNodeReads(address)
+    void Promise.allSettled(nodeReads.map(session=>revokeNodeRead(session.token)))
     try {
       await joyIdSigner.disconnect()
-      forgetNodeReads(address)
       setAddress(null)
       setNotice('joyid disconnected')
       setNoticeTone('warning')

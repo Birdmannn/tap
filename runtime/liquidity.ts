@@ -1,0 +1,172 @@
+import {randomUUID} from 'node:crypto'
+import {ccc} from '@ckb-ccc/core'
+import {decodeReserve} from '../src/enforcedTreasury.ts'
+import {nodePublicKey} from '../src/treasuryRecipient.ts'
+import {findEarningState} from './earnings.ts'
+import {channelSpendable} from './fiber.ts'
+import type {FiberChannel} from './fiber.ts'
+import {forecast} from './liquidityPolicy.ts'
+import type {LiquidityPolicy} from './liquidityPolicy.ts'
+import {liquidityTables,TreasurySetup} from './treasurySetup.ts'
+
+export interface PeerLiquidity {publicKey:string;available:bigint;low:bigint;target:bigint;channels:number}
+export interface LiquiditySnapshot {wallet:bigint;outbound:bigint;pressure:boolean;peers:PeerLiquidity[];message:string;checkedAt:number}
+
+export class LiquidityManager {
+  private running=false
+  private checkedAt=0
+  pressure=true
+  constructor(readonly setup:TreasurySetup,readonly policy:LiquidityPolicy){liquidityTables(setup.ledger)}
+  private async channels(){
+    // Native FNN keeps aborted pre-funding requests in only_pending rather
+    // than include_closed. Both views are required for safe reconciliation.
+    const normal=await this.setup.fiber.call<{channels:FiberChannel[]}>('list_channels',{include_closed:true})
+    const pending=await this.setup.fiber.call<{channels:FiberChannel[]}>('list_channels',{only_pending:true})
+    return [...new Map([...normal.channels,...pending.channels].map(channel=>[channel.channel_id,channel])).values()]
+  }
+  async walletBalance(){
+    const {client,fiber}=this.setup,lock=await fiber.fundingLock(),tip=await client.getTipHeader()
+    let amount=0n,count=0
+    for await(const cell of client.findCellsOnChain({script:lock,scriptType:'lock',scriptSearchMode:'exact',withData:true})){
+      if(++count>500)throw new Error('Funding wallet scan limit reached.')
+      if(cell.cellOutput.type||cell.outputData!=='0x')continue
+      const tx=await client.getTransactionNoCache(cell.outPoint.txHash)
+      const header=tx?.status==='committed'&&tx.blockHash?await client.getHeaderByHash(tx.blockHash):undefined
+      if(!header||tip.number-header.number<5n||(await client.getHeaderByNumberNoCache(header.number))?.hash!==tx!.blockHash)continue
+      amount+=cell.cellOutput.capacity
+    }
+    return amount
+  }
+  async peers(channels:FiberChannel[]):Promise<PeerLiquidity[]>{
+    const {ledger,client,deployment}=this.setup,p=this.policy
+    const peers=new Map<string,{low:bigint;target:bigint}>()
+    const rows=ledger.db.prepare("SELECT s.treasury,s.owner,s.public_key FROM treasury_setups s JOIN earning_accounts a ON a.treasury=s.treasury AND a.owner=s.owner WHERE s.public_key<>'' AND a.frozen=0 AND a.verified_at>=? AND EXISTS(SELECT 1 FROM node_balance_checks b WHERE b.public_key=s.public_key AND b.owner=s.owner)").all(Date.now()-30_000)
+    for(const row of rows){
+      const publicKey=nodePublicKey(row.public_key as string)
+      const cell=await findEarningState(client,deployment,row.treasury as string),state=decodeReserve(cell.outputData)
+      if(state.owner!==row.owner||state.plan.recipient?.mode!=='node'||state.plan.recipient.publicKey!==publicKey)throw new Error('Liquidity recipient does not match its verified treasury.')
+      const delivered=ledger.deliverySummary(row.treasury as string,row.owner as string,state.flow.released).unreimbursed
+      state.flow.credit=state.flow.credit>delivered?state.flow.credit-delivered:0n
+      const prior=peers.get(publicKey)??{low:0n,target:0n}
+      peers.set(publicKey,{low:prior.low+forecast(state,p.lowSeconds),target:prior.target+forecast(state,p.targetSeconds)})
+    }
+    if(p.routingPeer&&ledger.db.prepare('SELECT 1 FROM earning_accounts WHERE frozen=0 AND verified_at>=?').get(Date.now()-30_000)&&!peers.has(p.routingPeer))peers.set(p.routingPeer,{low:0n,target:0n})
+    return [...peers].map(([publicKey,demand])=>{
+      const own=channels.filter(c=>nodePublicKey(c.pubkey)===publicKey&&!c.funding_udt_type_script)
+      return {publicKey,available:own.reduce((total,c)=>total+channelSpendable(c),0n),low:demand.low>p.peerLow?demand.low:p.peerLow,target:demand.target>p.peerTarget?demand.target:p.peerTarget,channels:own.filter(c=>c.state.state_name!=='Closed').length}
+    })
+  }
+  async inspect():Promise<LiquiditySnapshot>{
+    const channels=await this.channels()
+    const wallet=await this.walletBalance(),outbound=channels.reduce((sum,c)=>sum+channelSpendable(c),0n),peers=await this.peers(channels)
+    const pressure=wallet<this.policy.walletLow||outbound<this.policy.nodeLow||peers.some(peer=>peer.available<peer.low)
+    return {wallet,outbound,peers,pressure,message:wallet<this.policy.walletLow?'funding wallet below its working-capital threshold':pressure?'outbound liquidity below its delivery threshold':'liquidity healthy',checkedAt:Date.now()}
+  }
+  private save(snapshot:LiquiditySnapshot){
+    this.pressure=snapshot.pressure
+    this.setup.ledger.db.prepare('INSERT INTO liquidity_status VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,checked_at=excluded.checked_at').run(JSON.stringify(snapshot,(_,v)=>typeof v==='bigint'?String(v):v),snapshot.checkedAt)
+  }
+  private async reconcile(channels:FiberChannel[]){
+    const {ledger}=this.setup
+    for(const job of ledger.db.prepare("SELECT * FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown','ready')").all()){
+      const before=new Set(JSON.parse(job.before_ids as string) as string[])
+      const accepted=job.temporary_id?ledger.db.prepare('SELECT channel_id FROM recipient_acceptances WHERE temporary_id=?').get(job.temporary_id):undefined
+      const knownId=job.channel_id??accepted?.channel_id
+      if(job.channel_id&&!channels.some(c=>c.channel_id===job.channel_id)){
+        ledger.db.prepare("UPDATE liquidity_channel_jobs SET state='unknown',error='funded channel missing from node history; reconcile before opening another' WHERE id=?").run(job.id);continue
+      }
+      const candidates=channels.filter(c=>nodePublicKey(c.pubkey)===job.public_key&&!c.is_acceptor&&!c.funding_udt_type_script&&!c.is_one_way&&(knownId?c.channel_id===knownId:!before.has(c.channel_id)))
+      // An ambiguous/lost open is never repeated. Adopt only one newly observed
+      // channel to this peer; inconsistent native history stays blocked.
+      if(candidates.length!==1)continue
+      const channel=candidates[0]
+      if(channel.state.state_name==='Closed'){
+        const aborted=channel.state.state_flags==='FUNDING_ABORTED'&&!channel.channel_outpoint
+        ledger.db.prepare('UPDATE liquidity_channel_jobs SET state=?,channel_id=?,error=? WHERE id=?').run(aborted?'failed':'closed',channel.channel_id,channel.failure_detail??'',job.id);continue
+      }
+      if(channel.state.state_name==='ChannelReady'){
+        ledger.db.prepare("UPDATE liquidity_channel_jobs SET state='ready',channel_id=?,error='' WHERE id=?").run(channel.channel_id,job.id);continue
+      }
+      if(job.temporary_id)await this.setup.acceptLocal(job.public_key as string,job.temporary_id as string,this.policy.acceptanceFunding)
+    }
+  }
+  async retryFailed(id:string){
+    const {ledger}=this.setup
+    const job=ledger.db.prepare("SELECT * FROM liquidity_channel_jobs WHERE id=? AND state='failed'").get(id)
+    if(!job)throw new Error('Only a verified pre-funding failure can be reconciled for retry.')
+    const channel=(await this.channels()).find(c=>c.channel_id===job.channel_id&&nodePublicKey(c.pubkey)===job.public_key)
+    if(!channel||channel.state.state_name!=='Closed'||channel.state.state_flags!=='FUNDING_ABORTED'||channel.channel_outpoint)throw new Error('Native history does not prove an unfunded aborted channel; retry is blocked.')
+    ledger.db.prepare("UPDATE liquidity_channel_jobs SET state='reconciled',error=error||' | operator verified unfunded native abort; retry permitted' WHERE id=? AND state='failed'").run(id)
+  }
+  async once(force=false){
+    if(this.running||(!force&&Date.now()-this.checkedAt<this.policy.checkSeconds*1000))return
+    this.running=true;this.checkedAt=Date.now()
+    try{
+      const {fiber,ledger}=this.setup,p=this.policy
+      const channels=await this.channels()
+      await this.reconcile(channels)
+      const snapshot=await this.inspect()
+      this.pressure=snapshot.pressure
+      if(snapshot.outbound<p.nodeLow&&snapshot.peers.length){
+        const peer=snapshot.peers.find(peer=>peer.publicKey===p.routingPeer)??snapshot.peers[0]
+        const target=peer.available+p.nodeTarget-snapshot.outbound
+        const goal=ledger.db.prepare('SELECT target FROM liquidity_goals WHERE public_key=?').get(peer.publicKey)
+        const requested=target>peer.target?target:peer.target
+        if(!goal||BigInt(goal.target as string)<requested)ledger.db.prepare('INSERT INTO liquidity_goals VALUES(?,?) ON CONFLICT(public_key) DO UPDATE SET target=excluded.target').run(peer.publicKey,String(requested))
+      }
+      if(snapshot.outbound<p.nodeLow&&!snapshot.peers.length)snapshot.message='no approved recipient or configured routing peer is available for replenishment'
+      for(const peer of snapshot.peers){
+        if(peer.available<peer.low){
+          const goal=ledger.db.prepare('SELECT target FROM liquidity_goals WHERE public_key=?').get(peer.publicKey)
+          if(!goal||BigInt(goal.target as string)<peer.target)ledger.db.prepare('INSERT INTO liquidity_goals VALUES(?,?) ON CONFLICT(public_key) DO UPDATE SET target=excluded.target').run(peer.publicKey,String(peer.target))
+        }
+        const goal=ledger.db.prepare('SELECT target FROM liquidity_goals WHERE public_key=?').get(peer.publicKey)
+        if(!goal)continue
+        if(peer.available>=BigInt(goal.target as string)){ledger.db.prepare('DELETE FROM liquidity_goals WHERE public_key=?').run(peer.publicKey);continue}
+        const closed=channels.some(c=>nodePublicKey(c.pubkey)===peer.publicKey&&c.state.state_name==='Closed')
+        if(!peer.channels&&!closed&&peer.publicKey!==p.routingPeer){snapshot.message='waiting for initial recipient channel setup';continue}
+        const active=channels.filter(c=>c.state.state_name!=='Closed')
+        const failed=ledger.db.prepare("SELECT created_at FROM liquidity_channel_jobs WHERE public_key=? AND state='failed' ORDER BY created_at DESC").all(peer.publicKey)
+        if(failed.length>=3||(failed[0]&&Date.now()-Number(failed[0].created_at)<300_000)){snapshot.message='channel funding failed; waiting for bounded retry or operator reconciliation';continue}
+        if(active.some(c=>c.state.state_name!=='ChannelReady')){snapshot.message='waiting for channel funding or reconciliation';continue}
+        if(peer.channels>=p.maxPeerChannels||active.length>=p.maxChannels){snapshot.message='channel limit reached; operator capacity is required';continue}
+        if(snapshot.wallet<p.channelFunding+p.walletFeeBuffer+p.walletReserve){snapshot.message='funding wallet needs confirmed reimbursement or operator capital';continue}
+        const {peers}=await fiber.call<{peers:{pubkey:string}[]}>('list_peers',{})
+        if(!peers.some(item=>nodePublicKey(item.pubkey)===peer.publicKey)){
+          const address=this.setup.connections.find(c=>c.publicKey===peer.publicKey)?.p2pAddress
+          await fiber.call('connect_peer',address?{address,save:true}:{pubkey:peer.publicKey,save:true})
+          snapshot.message='reconnecting the recipient before replenishment';continue
+        }
+        const id=randomUUID()
+        let acquired=false
+        ledger.db.exec('BEGIN IMMEDIATE')
+        try{
+          const pending=ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
+          const initial=ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown')").get()
+          const budget=ledger.db.prepare('SELECT amount FROM liquidity_channel_jobs').all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
+          if(!pending&&!initial&&budget+p.channelFunding<=p.fundingBudget){
+            ledger.db.prepare("INSERT INTO liquidity_channel_jobs VALUES(?,?,'opening',?,NULL,NULL,?,?,'')").run(id,peer.publicKey,String(p.channelFunding),JSON.stringify(channels.map(c=>c.channel_id)),Date.now());acquired=true
+          }
+          ledger.db.exec('COMMIT')
+        }catch(error){ledger.db.exec('ROLLBACK');throw error}
+        if(!acquired){snapshot.message='replenishment is pending or its funding budget is exhausted';continue}
+        try{
+          const result=await fiber.call<{temporary_channel_id:string}>('open_channel',{pubkey:peer.publicKey,funding_amount:ccc.numToHex(p.channelFunding),public:false,funding_fee_rate:'0x3e8'})
+          if(!/^0x[0-9a-f]{64}$/i.test(result.temporary_channel_id))throw new Error('Unexpected replenishment channel reference.')
+          ledger.db.prepare("UPDATE liquidity_channel_jobs SET state='pending',temporary_id=? WHERE id=?").run(result.temporary_channel_id,id)
+          await this.setup.acceptLocal(peer.publicKey,result.temporary_channel_id,p.acceptanceFunding)
+          snapshot.message='additional channel funding; existing channels remain available'
+        }catch{
+          ledger.db.prepare("UPDATE liquidity_channel_jobs SET state='unknown',error='opening outcome needs reconciliation; no duplicate opening' WHERE id=? AND state='opening'").run(id)
+          snapshot.message='channel opening outcome needs reconciliation'
+        }
+        break
+      }
+      this.save(snapshot)
+    }catch(error){
+      this.pressure=true
+      this.setup.ledger.db.prepare('INSERT INTO liquidity_status VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,checked_at=excluded.checked_at').run(JSON.stringify({pressure:true,message:error instanceof Error?error.message:'liquidity check unavailable',checkedAt:Date.now()}),Date.now())
+      throw error
+    }finally{this.running=false}
+  }
+}

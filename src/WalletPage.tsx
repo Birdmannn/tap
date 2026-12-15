@@ -3,14 +3,15 @@ import WalletTreasury, { SpendableBalance } from './WalletTreasury'
 import { network } from './wallet'
 import type {WalletRuntime} from './useWalletRuntime'
 
-export default function WalletPage({ runtime, treasury, setupOpen = false, configId, onConfig, onReceive, receiveOpen = false, onCreate, canCreate, onSend, canSend }: { runtime?:WalletRuntime; treasury: TreasuryManager; setupOpen?: boolean; configId: string | null; onConfig: (id: string) => void; onReceive?: (id: string) => void; receiveOpen?: boolean; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean }) {
-  const addresses = treasury.accounts.map(account => ({ id: account.id, plan: account.plan, address: account.address, preview: false, ...(account.reserve ? { funding: { remaining: account.reserve.flow.balance, totalDeposited: account.reserve.flow.balance + account.reserve.flow.credit + account.reserve.flow.released } } : {}) }))
+export default function WalletPage({ runtime, treasury, setupOpen = false, configId, onConfig, onReceive, receiveOpen = false, onCreate, canCreate, onSend, canSend,onWalletReceive }: { runtime?:WalletRuntime; treasury: TreasuryManager; setupOpen?: boolean; configId: string | null; onConfig: (id: string) => void; onReceive?: (id: string) => void; receiveOpen?: boolean; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onWalletReceive?:()=>void }) {
+  const addresses = treasury.accounts.map(account => ({ id: account.id, plan: account.plan, address: account.address, preview: false, activity:runtime?.activities[account.state.cellOutput.type!.hash()] }))
   const gated = network === 'testnet' && addresses.length === 0 && treasury.pending.length === 0
   const gateState = treasury.loading || treasury.recovering ? 'loading' : treasury.loadError ? 'retry' : 'commence'
 
   return <div className={`wallet-body wallet-address-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={treasury.loading || treasury.recovering} inert={setupOpen} aria-hidden={setupOpen}>
     <div className="wallet-content" inert={gated} aria-hidden={gated}>
-    <SpendableBalance runtime={runtime} onCreate={onCreate} canCreate={canCreate} onSend={onSend} canSend={canSend} />
+    <SpendableBalance runtime={runtime} onCreate={onCreate} canCreate={canCreate} onSend={onSend} canSend={canSend} onReceive={onWalletReceive}/>
+    {runtime?.activityError&&<p className="flow-help" role="status">treasury activity could not be refreshed. {Object.keys(runtime.activities).length?'last received values are shown.':''} {runtime.activityError.toLowerCase()}</p>}
     <ul className="wallet-address-list" aria-label="Treasury addresses">
       {addresses.map(account => {
         const stored=treasury.accounts.find(a=>a.id===account.id)!

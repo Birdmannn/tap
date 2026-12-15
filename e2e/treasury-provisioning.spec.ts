@@ -79,9 +79,10 @@ for(const width of [1440,390])test(`node balance requires read approval and upda
  await expect(page.getByRole('button',{name:'commence',exact:true})).toBeEnabled()
  await page.evaluate(key=>window.tapTreasuryTest.seed('Node balance',{mode:'node',publicKey:key}),key)
  let amount='90100000000',challenge='',reads=0
+ const appOrigin=new URL(page.url()).origin
  const token='88'.repeat(32),nonce='77'.repeat(32)
  await page.route('http://127.0.0.1:8229/v1/**',async route=>{
-  const request=route.request(),url=new URL(request.url()),headers={'Access-Control-Allow-Origin':'http://127.0.0.1:5173','Access-Control-Allow-Headers':'Content-Type,Authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
+  const request=route.request(),url=new URL(request.url()),headers={'Access-Control-Allow-Origin':appOrigin,'Access-Control-Allow-Headers':'Content-Type,Authorization','Access-Control-Allow-Methods':'GET,POST,OPTIONS'}
   if(request.method()==='OPTIONS'){await route.fulfill({status:204,headers});return}
   let result:unknown
   if(url.pathname.endsWith('/setups')){
@@ -91,9 +92,10 @@ for(const width of [1440,390])test(`node balance requires read approval and upda
    })
    const type=ccc.Cell.from(treasury).cellOutput.type!
    result={setups:[{treasury:type.hash(),owner,recipient:{mode:'node',publicKey:key},status:'ready',ready:true,message:'treasury ready'}]}
+  }else if(url.pathname.endsWith('/treasuries')){result={activities:[]}
   }else if(url.pathname.endsWith('/quote')){
    const input=request.postDataJSON(),expiresAt=Date.now()+300000
-   challenge=JSON.stringify({protocol:'tap.node.balance.v1',network:'testnet',origin:'http://127.0.0.1:5173',owner:input.owner,treasury:input.treasury,publicKey:key,nonce,expiresAt})
+   challenge=JSON.stringify({protocol:'tap.node.balance.v1',network:'testnet',origin:appOrigin,owner:input.owner,treasury:input.treasury,publicKey:key,nonce,expiresAt})
    result={nonce,message:challenge,expiresAt}
   }else if(url.pathname.endsWith('/connect')){
    expect(request.postDataJSON().nonce).toBe(nonce)
@@ -129,5 +131,5 @@ for(const width of [1440,390])test(`node balance requires read approval and upda
  await expect(section.locator('.wallet-spendable-value > span').first()).toHaveText('0')
  await expect(section.getByRole('button',{name:'connect node balance',exact:true})).toHaveCount(0)
  expect(reads).toBeGreaterThanOrEqual(3)
- expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.includes('node_read')||k.includes('node.balance')))).toHaveLength(0)
+ expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('tap.node.balance.v2:')))).toHaveLength(1)
 })

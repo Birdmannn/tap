@@ -5,8 +5,9 @@ import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
 import type {WalletRuntime} from './useWalletRuntime'
-import { estimateLifetime, formatLifetime } from './treasuryLifetime'
-import { compactLifetime, paymentChange, ratePeriod, usdValue } from './treasuryDisplay'
+import { formatLifetime } from './treasuryLifetime'
+import { activityLifetime,compactLifetime, paymentChange, ratePeriod, ckbValue } from './treasuryDisplay'
+import type {TreasuryActivity} from './treasuryActivity'
 
 // Original Lucide Pocket, absent from the installed package's exports.
 // https://github.com/lucide-icons/lucide/blob/0.468.0/icons/pocket.svg
@@ -54,8 +55,8 @@ function TapMark({ active }: { active: boolean }) {
   </span>
 }
 
-function Usd({ text, period }: { text: string; period?: string }) {
-  return <>{text}<small>USD{period ? `/${period}` : ''}</small></>
+function Ckb({ amount, period }: { amount: bigint; period?: string }) {
+  return <>{ckbValue(amount)}<small>CKB{period ? `/${period}` : ''}</small></>
 }
 
 export interface ListedTreasury {
@@ -63,68 +64,61 @@ export interface ListedTreasury {
   address: string
   plan: TreasuryPlan
   preview: boolean
-  funding?: { remaining: bigint; totalDeposited: bigint }
-  usdPerCkb?: number
-  activity?: { active: boolean; payment: bigint; totalSiphoned: bigint; rewards: bigint; interval?: number }
+  activity?: TreasuryActivity
 }
 
 export default function WalletTreasury({ treasury, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
-  const { id, address, plan, preview, funding, activity, usdPerCkb } = treasury
+  const { id, address, plan, preview, activity } = treasury
   const active = !preview && activity?.active === true
-  const rate = usdValue(active ? activity.payment : 0n, usdPerCkb)
+  const rate = BigInt(activity?.payment??'0')
   const period = ratePeriod(activity?.interval ?? plan.interval)
-  const siphoned = usdValue(activity?.totalSiphoned, usdPerCkb)
-  const rewards = usdValue(activity?.rewards ?? 0n, usdPerCkb)
-  const savingsChange = paymentChange(plan, funding?.remaining, activity?.payment)
-  const statusTooltip = active
-    ? `this treasury is active and pays ${rate.pending ? 'an amount awaiting USD valuation' : `${rate.text} USD`} per ${period}.${rate.pending ? ' the displayed 0 USD is a placeholder until pricing is connected.' : ''}`
-    : `this treasury is inactive, so its siphon rate is 0 USD/${period}. payments start after confirmed funding and the configured start conditions.`
-  const remainingShare = funding && funding.totalDeposited > 0n && funding.remaining >= 0n && funding.remaining <= funding.totalDeposited
-    ? Number(funding.remaining * 10_000n / funding.totalDeposited) / 10_000
+  const siphoned = activity?BigInt(activity.totalSiphoned):undefined
+  const savingsChange = paymentChange(plan,activity?BigInt(activity.remainingSalary):undefined,activity?.phase==='salary'?rate:undefined)
+  const statusTooltip = !activity?'treasury activity is being read from the payment service.':active
+    ? `this treasury is active and pays ${formatAmount(rate)} CKB per ${period}.`
+    : 'this treasury is inactive. payments start after confirmed funding and the configured start conditions, and stop when its available funds are depleted.'
+  const totalDeposited=BigInt(activity?.totalDeposited??'0')
+  const remainingShare = activity
+    ? totalDeposited>0n?Number(BigInt(activity.remaining)*1_000_000n/totalDeposited)/1_000_000:0
     : null
   const balanceTooltip = remainingShare === null
-    ? 'the full grey bar is a visual placeholder until the remaining balance is available.'
-    : `this treasury has ${formatAmount(funding!.remaining)} CKB remaining, or ${Math.round(remainingShare * 100)}% of its total deposits.`
-  const lifetimeEstimate = useMemo(() => estimateLifetime(plan), [plan])
-  const lifetime = formatLifetime(lifetimeEstimate)
+    ? 'treasury balances are being read from the payment service.'
+    : `${formatAmount(BigInt(activity!.remaining))} CKB of ${formatAmount(totalDeposited)} CKB in total deposits has not yet been siphoned. the grey bar shows that remaining share.`
+  const lifetimeEstimate = useMemo(() => activity?activityLifetime(plan,activity):null, [plan,activity])
   const savings = isFundingPlan(plan) ? plan.savings : null
-  const lifetimeTooltip = `the expected lifetime is ${lifetime} after payments start, based on ${formatAmount(isFundingPlan(plan) ? plan.initialDeposit : plan.budget)} CKB of starting funds. this estimate assumes no further deposits or fees and excludes any waiting time before payments start.`
+  const lifetimeTooltip = lifetimeEstimate&&activity?`the expected lifetime is ${formatLifetime(lifetimeEstimate)}, based on ${formatAmount(BigInt(activity.remainingSalary))} CKB still available for future payments and the ${activity.phase==='fallback'?'fallback':'configured'} payment schedule. this estimate updates with deposits and payments, assumes no further deposits or fees, and excludes any waiting time.`:'the expected lifetime is being calculated from the live treasury balance.'
   const destruction = plan.destroyAt === null ? 'this treasury cannot be destroyed.' : `this treasury is set to allow destruction from ${new Date(plan.destroyAt * 1000).toLocaleString()}. destruction is not available yet.`
   const savingsTooltip = savings
-    ? `the payment change is ${savingsChange} compared with the starting payment, which is the 0% baseline. ${funding === undefined && activity === undefined ? 'the starting baseline is shown until balance tracking is connected. ' : ''}payments ${savings.curve === 'steep' ? 'decrease quickly at first, then more slowly' : 'decrease in proportion to the remaining balance'}. ${savings.mode === 'dynamic' ? 'new deposits can increase payments.' : 'payments stay at or below the starting amount.'}`
+    ? `the payment change is ${savingsChange} compared with the starting payment, which is the 0% baseline. payments ${savings.curve === 'steep' ? 'decrease quickly at first, then more slowly' : 'decrease in proportion to the remaining balance'}. ${savings.mode === 'dynamic' ? 'new deposits can increase payments.' : 'payments stay at or below the starting amount.'}`
     : 'the payment change is 0% because savings are off and payments stay at the fixed amount you chose.'
-  const siphonedTooltip = activity
-    ? `the total siphoned is ${siphoned.pending ? 'awaiting USD valuation; 0 USD is a placeholder' : `${siphoned.text} USD`}. ${balanceTooltip}`
-    : `the total siphoned is not available yet because payment history is not connected. the displayed 0 USD is a placeholder. ${balanceTooltip}`
-  const rewardsTooltip = activity?.rewards
-    ? `this treasury has ${rewards.pending ? 'rewards awaiting USD valuation; 0 USD is a placeholder' : `${rewards.text} USD in rewards`}.`
-    : 'this treasury has no rewards yet, so its rewards value is 0 USD.'
+  const siphonedTooltip = siphoned!==undefined?`the total siphoned is ${formatAmount(siphoned)} CKB in successful payments. ${balanceTooltip}`:'the total siphoned is being read from successful payment records.'
+  const rewardsTooltip = activity?`this treasury has ${formatAmount(BigInt(activity.rewards))} CKB in rewards.`:'treasury rewards are being read from the payment service.'
 
-  return <li data-treasury-id={id} className="wallet-treasury-grid" aria-label={`Treasury ${plan.name}`}>
+  return <li data-treasury-id={id} className="wallet-treasury-grid" aria-busy={!activity} aria-label={`Treasury ${plan.name}`}>
     <TreasuryAddress animateOnMount className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
     <div className="wallet-treasury-identity">
       <h2 className="wallet-treasury-name">{plan.name}</h2>
-      <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Usd text={rate.text} period={period} /> : undefined} tooltip={statusTooltip} /></div>
+      <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Ckb amount={rate} period={period} /> : undefined} tooltip={statusTooltip} /></div>
     </div>
     <div className="wallet-treasury-metrics" aria-label="Treasury summary">
-      <Metric clickTooltip icon={ClockFading} value={compactLifetime(lifetimeEstimate)} tooltip={lifetimeTooltip} />
+      <Metric clickTooltip icon={ClockFading} value={lifetimeEstimate?compactLifetime(lifetimeEstimate):undefined} tooltip={lifetimeTooltip} />
       <Metric clickTooltip icon={plan.destroyAt === null ? OctagonMinus : OctagonX} value={plan.destroyAt === null ? 'never' : new Date(plan.destroyAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} tooltip={destruction} />
-      <Metric clickTooltip icon={Pocket} value={savingsChange} tooltip={savingsTooltip} />
-      <Metric clickTooltip icon={Droplets} value={<Usd text={siphoned.text} />} className="treasury-siphoned-icon" tooltip={siphonedTooltip}>
-        <span className="treasury-remaining-fill" aria-hidden="true" style={{ transform: `scaleX(${remainingShare ?? 1})` }} />
+      <Metric clickTooltip icon={Pocket} value={!savings||activity?savingsChange:undefined} tooltip={savingsTooltip} />
+      <Metric clickTooltip icon={Droplets} value={siphoned!==undefined?<Ckb amount={siphoned} />:undefined} className="treasury-siphoned-icon" tooltip={siphonedTooltip}>
+        {remainingShare!==null&&<span className="treasury-remaining-fill" aria-hidden="true" style={{ transform: `scaleX(${remainingShare})` }} />}
       </Metric>
-      <Metric clickTooltip icon={HandCoins} value={<Usd text={rewards.text} />} tooltip={rewardsTooltip} />
+      <Metric clickTooltip icon={HandCoins} value={activity?<Ckb amount={BigInt(activity.rewards)} />:undefined} tooltip={rewardsTooltip} />
       <Metric hideTooltip icon={Settings2} tooltip="view the saved settings for this treasury." onClick={() => onConfig(id)} expanded={configOpen} controls="header-setup-slot" />
     </div>
   </li>
 }
 
-export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend }: { runtime?:WalletRuntime; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean }) {
+export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend,onReceive }: { runtime?:WalletRuntime; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onReceive?:()=>void }) {
   const nodePrompt = 'connect your node to read its spendable balance'
   const problem = runtime?.problem.toLowerCase() ?? ''
   const connectionPrompt = problem.trim().replace(/[.!?]+$/, '') === nodePrompt
   const nodeDisconnected = runtime?.personal && (!runtime.readAuthorized || connectionPrompt)
-  const showConnect = runtime?.personal && (!runtime.readAuthorized || Boolean(problem))
+  const showConnect = runtime?.personal && !runtime.readAuthorized
   const balanceTooltip = nodeDisconnected ? 'use the link icon to approve balance access in joyid.' : problem ? `${runtime?.balance ? 'the last received balance is shown. ' : ''}${problem}` : runtime?.personal ? 'your node’s spendable CKB across all ready channels, excluding locked and outgoing pending funds. updated about once per second.' : 'earned CKB available in your Tap wallet. unreleased treasury funds are excluded.'
   return <section className="wallet-spendable" aria-label="Total spendable balance">
     <span className="wallet-spendable-label">total spendable balance</span>
@@ -133,7 +127,7 @@ export function SpendableBalance({ runtime, onCreate, canCreate, onSend, canSend
       <div className="wallet-spendable-actions" role="group" aria-label="Balance actions">
         <button type="button" className="header-mark header-icon" aria-label="new treasury" title="new treasury" disabled={!canCreate} onClick={onCreate}><Plus strokeWidth={2.5} aria-hidden="true" /></button>
         <button type="button" className="header-mark header-icon" aria-label="send" title="send" aria-disabled={!canSend} onClick={canSend?onSend:undefined}><ArrowUp strokeWidth={2.5} aria-hidden="true" /></button>
-        <button type="button" className="header-mark header-icon" aria-label="receive" title="receive" aria-disabled="true"><ArrowDown strokeWidth={2.5} aria-hidden="true" /></button>
+        <button type="button" className="header-mark header-icon" aria-label="receive" title="receive" aria-disabled={!onReceive} onClick={onReceive}><ArrowDown strokeWidth={2.5} aria-hidden="true" /></button>
       </div>
     </div>
     {runtime&&(runtime.sources.length>1||!runtime.personal||nodeDisconnected||Boolean(problem&&!connectionPrompt))&&<div className="wallet-balance-source">

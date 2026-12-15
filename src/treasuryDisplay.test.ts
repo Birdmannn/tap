@@ -2,7 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { FundingPlan } from './treasury'
 import { parseAmount } from './treasury'
-import { compactLifetime, compactNumber, paymentChange, ratePeriod, usdValue } from './treasuryDisplay'
+import { activityLifetime,ckbValue,compactLifetime, compactNumber, paymentChange, ratePeriod } from './treasuryDisplay'
+import type {TreasuryActivity} from './treasuryActivity'
 
 const plan: FundingPlan = { name: 'Income', initialDeposit: parseAmount('1000').toString(), payment: parseAmount('10').toString(), interval: 86400, startMode: 'cap', startAt: 0, savings: { mode: 'dynamic', curve: 'linear', minimum: parseAmount('1').toString() }, destroyAt: null }
 
@@ -18,17 +19,26 @@ test('savings changes use the starting payment as zero and respect the saved cur
   assert.equal(paymentChange({ ...plan, savings: null }, parseAmount('500')), '0%')
 })
 
-test('USD labels compact large values without treating CKB as dollars or hiding tiny amounts', () => {
+test('CKB labels compact large values and retain even one shannon', () => {
   assert.equal(compactNumber(1200), '1.2K')
   assert.equal(compactNumber(1_500_000), '1.5M')
   assert.equal(compactNumber(2_000_000_000), '2B')
   assert.equal(compactNumber(3_000_000_000_000), '3T')
-  assert.deepEqual(usdValue(parseAmount('1000')), { text: '0', pending: true })
-  assert.deepEqual(usdValue(undefined, .01), { text: '0', pending: true })
-  assert.deepEqual(usdValue(parseAmount('1000'), .01), { text: '10', pending: false })
-  assert.deepEqual(usdValue(parseAmount('1000'), 1.5), { text: '1.5K', pending: false })
-  assert.deepEqual(usdValue(1n, .01), { text: '<0.01', pending: false })
-  assert.deepEqual(usdValue(parseAmount('10'), NaN), { text: '0', pending: true })
+  assert.equal(ckbValue(parseAmount('1000')), '1K')
+  assert.equal(ckbValue(parseAmount('1500')), '1.5K')
+  assert.equal(ckbValue(parseAmount('10.125')), '10.125')
+  assert.equal(ckbValue(1n), '0.00000001')
+  assert.equal(ckbValue(0n), '0')
+  assert.throws(()=>ckbValue(-1n))
+})
+
+test('live lifetime uses remaining funds instead of the starting minimum and respects savings',()=>{
+  const fixed={...plan,initialDeposit:parseAmount('10000').toString(),interval:60,savings:null}
+  const activity={phase:'salary',remainingSalary:parseAmount('100000').toString()} as TreasuryActivity
+  assert.equal(activityLifetime(fixed,activity).seconds,600000n)
+  assert.equal(activityLifetime(fixed,{...activity,remainingSalary:parseAmount('90000').toString()}).seconds,540000n)
+  assert.equal(activityLifetime(fixed,{...activity,remainingSalary:'0'}).seconds,0n)
+  assert.equal(activityLifetime(plan,{...activity,remainingSalary:parseAmount('500').toString()}).seconds>100n*86400n,true)
 })
 
 test('durations and rate periods retain time units rather than currency', () => {

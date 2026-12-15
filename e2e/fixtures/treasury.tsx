@@ -12,10 +12,12 @@ import { isWalletPath, usePageScroll } from '../../src/navigation'
 import type { AppPath } from '../../src/navigation'
 import type { Wallet } from '../../src/wallet'
 import { parseAmount } from '../../src/treasury'
+import type {FundingPlan} from '../../src/treasury'
 import { buildEnforcedCreation, decodeReserve } from '../../src/enforcedTreasury'
 import reserveBinaryURL from '../../contracts/artifacts/tap-reserve?url&inline'
 import { requiredEnforcedConfig } from '../../src/enforcedConfig'
 import type { TreasuryRecipient } from '../../src/treasuryRecipient'
+import type {TreasuryActivity} from '../../src/treasuryActivity'
 import '../../src/index.css'
 import '../../src/App.css'
 
@@ -94,13 +96,21 @@ let nodeReadError:string|undefined
 let setupChecksHeld=false
 const heldSetupChecks:(()=>void)[]=[]
 let serviceReady=!['pending','read-pending'].includes(new URLSearchParams(location.search).get('setup')??'')
+let activityOverride:Partial<TreasuryActivity>={}
 const nativeFetch=window.fetch.bind(window)
 window.fetch=async(input,options)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href)
   if(new URLSearchParams(location.search).get('service')==='external')return nativeFetch(input,options)
   const setupMatch=url.pathname.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/setup$/)
   if(setupMatch&&options?.method==='POST'&&setupChecksHeld)await new Promise<void>(resolve=>heldSetupChecks.push(resolve))
-  if(!setupMatch&&!['/v1/wallet/setups','/v1/wallet/balance','/v1/node-balance/quote','/v1/node-balance/connect'].includes(url.pathname))return nativeFetch(input,options)
+  if(!setupMatch&&!['/v1/wallet/setups','/v1/wallet/treasuries','/v1/wallet/balance','/v1/node-balance/quote','/v1/node-balance/connect'].includes(url.pathname))return nativeFetch(input,options)
+  if(url.pathname==='/v1/wallet/treasuries'){
+    const activities=cells.filter(c=>c.cellOutput.type?.codeHash===config.deployment.codeHash).map(cell=>{
+      const state=decodeReserve(cell.outputData),remaining=String(state.flow.balance),totalDeposited=String(state.flow.balance+state.flow.credit+state.flow.released)
+      return {treasury:cell.cellOutput.type!.hash(),owner:state.owner,stateRef:`${cell.outPoint.txHash}:${cell.outPoint.index}`,updatedAt:Date.now(),active:false,phase:'waiting',payment:'0',interval:state.plan.interval,totalDeposited,remaining,remainingSalary:remaining,totalSiphoned:'0',rewards:'0',...activityOverride}
+    })
+    return new Response(JSON.stringify({activities}),{headers:{'Content-Type':'application/json'}})
+  }
   const setups=cells.filter(c=>c.cellOutput.type?.codeHash===config.deployment.codeHash).map(cell=>{
     const state=decodeReserve(cell.outputData),treasury=cell.cellOutput.type!.hash()
     const personal=state.plan.recipient?.mode==='node',ready=serviceReady&&(!personal||serviceReadReady)
@@ -126,7 +136,8 @@ declare global {
       rejectNodeRead: (message:string|undefined)=>void
       holdSetupChecks: (hold:boolean)=>void
       waitingSetupChecks: ()=>number
-      seed: (name: string, recipient?:TreasuryRecipient) => Promise<void>
+      activity: (value:Partial<TreasuryActivity>)=>void
+      seed: (name: string, recipient?:TreasuryRecipient,plan?:Partial<FundingPlan>) => Promise<void>
       confirm: () => void
       deposit: (amount: string) => Promise<void>
       submissions: () => string[]
@@ -142,9 +153,10 @@ window.tapTreasuryTest = {
   rejectNodeRead:message=>{nodeReadError=message},
   holdSetupChecks:hold=>{setupChecksHeld=hold;if(!hold)heldSetupChecks.splice(0).forEach(resume=>resume())},
   waitingSetupChecks:()=>heldSetupChecks.length,
-  async seed(name,recipient={mode:'tap'}) {
+  activity:value=>{activityOverride=value},
+  async seed(name,recipient={mode:'tap'},plan={}) {
     const beneficiary=await ccc.Address.fromString(config.beneficiary,client)
-    const built=await buildEnforcedCreation(signer,{name,initialDeposit:parseAmount('1000').toString(),payment:parseAmount('10').toString(),interval:86400,startMode:'cap',startAt:0,destroyAt:null,savings:null,wait:{seconds:2592000,rate:'100'},recipient},beneficiary.script,config.deployment)
+    const built=await buildEnforcedCreation(signer,{name,initialDeposit:parseAmount('1000').toString(),payment:parseAmount('10').toString(),interval:86400,startMode:'cap',startAt:0,destroyAt:null,savings:null,wait:{seconds:2592000,rate:'100'},recipient,...plan},beneficiary.script,config.deployment)
     saved.transactions[built.transaction.hash()]={raw:built.transaction.stringify(),committed:false}
     window.tapTreasuryTest.confirm()
   },
