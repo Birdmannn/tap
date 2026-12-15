@@ -718,6 +718,11 @@ button.treasury-metric-icon { cursor: pointer; }
 .flow-cancel-icon::after { bottom: calc(31.875% - .14em); }
 .flow-back-icon::after { bottom: calc(29.375% - .14em); }
 .flow-form-actions .flow-help { margin-bottom: 0; }
+.header-setup-surface .wallet-transfer-actions { display: flex; align-items: flex-start; }
+.wallet-transfer-actions > div { flex: 0 1 220px; }
+.header-setup-surface .wallet-transfer-actions .flow-help { margin: 0; }
+/* The last input already draws the divider above these form actions. */
+.header-setup-surface .wallet-transfer-panel form > .wallet-transfer-actions { border-top: 0; padding-top: 0; }
 .treasury-review-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 28px 0; }
 .review-detail { min-width: 0; padding: clamp(18px, 1.6vw, 25px); border: 0; border-radius: 0; background: transparent; transition: background 220ms; animation: review-detail-arrive 450ms ease both; animation-delay: calc(var(--review-index) * 35ms); }
 .review-detail:is(:hover, :focus-visible) { background: #ffffff09; }

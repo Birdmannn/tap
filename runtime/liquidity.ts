@@ -8,6 +8,7 @@ import type {FiberChannel} from './fiber.ts'
 import {forecast} from './liquidityPolicy.ts'
 import type {LiquidityPolicy} from './liquidityPolicy.ts'
 import {liquidityTables,TreasurySetup} from './treasurySetup.ts'
+import {ChannelRebalancer} from './rebalancing.ts'
 
 export interface PeerLiquidity {publicKey:string;available:bigint;low:bigint;target:bigint;channels:number}
 export interface LiquiditySnapshot {wallet:bigint;outbound:bigint;pressure:boolean;peers:PeerLiquidity[];message:string;checkedAt:number}
@@ -16,7 +17,8 @@ export class LiquidityManager {
   private running=false
   private checkedAt=0
   pressure=true
-  constructor(readonly setup:TreasurySetup,readonly policy:LiquidityPolicy){liquidityTables(setup.ledger)}
+  readonly rebalancer:ChannelRebalancer
+  constructor(readonly setup:TreasurySetup,readonly policy:LiquidityPolicy){liquidityTables(setup.ledger);this.rebalancer=new ChannelRebalancer(setup,policy)}
   private async channels(){
     // Native FNN keeps aborted pre-funding requests in only_pending rather
     // than include_closed. Both views are required for safe reconciliation.
@@ -107,6 +109,8 @@ export class LiquidityManager {
       await this.reconcile(channels)
       const snapshot=await this.inspect()
       this.pressure=snapshot.pressure
+      const rebalance=await this.rebalancer.once(channels,snapshot.peers)
+      if(rebalance.handled){snapshot.message=rebalance.message;this.save(snapshot);return}
       if(snapshot.outbound<p.nodeLow&&snapshot.peers.length){
         const peer=snapshot.peers.find(peer=>peer.publicKey===p.routingPeer)??snapshot.peers[0]
         const target=peer.available+p.nodeTarget-snapshot.outbound
@@ -143,8 +147,9 @@ export class LiquidityManager {
         try{
           const pending=ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
           const initial=ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown')").get()
+          const balancing=ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()
           const budget=ledger.db.prepare('SELECT amount FROM liquidity_channel_jobs').all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
-          if(!pending&&!initial&&budget+p.channelFunding<=p.fundingBudget){
+          if(!pending&&!initial&&!balancing&&budget+p.channelFunding<=p.fundingBudget){
             ledger.db.prepare("INSERT INTO liquidity_channel_jobs VALUES(?,?,'opening',?,NULL,NULL,?,?,'')").run(id,peer.publicKey,String(p.channelFunding),JSON.stringify(channels.map(c=>c.channel_id)),Date.now());acquired=true
           }
           ledger.db.exec('COMMIT')

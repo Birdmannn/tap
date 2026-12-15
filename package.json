@@ -15,6 +15,7 @@
     "runtime:check": "tsc -p tsconfig.runtime.json",
     "runtime:doctor": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts doctor",
     "runtime:liquidity": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts liquidity",
+    "runtime:rebalance": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts rebalance",
     "runtime:once": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts once",
     "runtime:watch": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/cli.ts watch",
     "runtime:api": "node --env-file-if-exists=.env.runtime.local --import tsx runtime/depositApi.ts",

@@ -74,3 +74,5 @@ Integration comparison and verification: [WALLET.md](WALLET.md).
 CCC JoyID reference: https://docs.ckbccc.com/en/docs/packages/wallet-integrations/joy-id
 
 Node-balance approval is remembered across reloads and renews with successful visible-wallet reads. Seven days without successful reads requires fresh JoyID consent. Logout clears the saved read grant and requests server revocation; this does not stop salary delivery. See [ENFORCEMENT.md](ENFORCEMENT.md#remembered-node-balance-permission-and-logout) for scope and recovery behavior.
+
+The liquidity worker now tries bounded circular rebalancing before funding another channel, and can consolidate parallel channels for single-part payments. Rebalancing has per-payment/daily fee limits, protected donor liquidity and durable recovery without duplicate sends. Inspect recent jobs with `npm run runtime:liquidity`; see [ENFORCEMENT.md](ENFORCEMENT.md#rebalancing-before-channel-funding) for limits and the verified live 1 CKB test.

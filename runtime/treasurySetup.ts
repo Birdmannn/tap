@@ -4,6 +4,7 @@ import type {ReserveDeployment} from '../src/enforcedTreasury.ts'
 import {nodePublicKey} from '../src/treasuryRecipient.ts'
 import {FiberClient} from './fiber.ts'
 import {PaymentLedger} from './ledger.ts'
+import {rebalanceTables} from './rebalancing.ts'
 
 export interface RecipientConnection {
   publicKey:string; rpcUrl:string; token?:string; p2pAddress?:string
@@ -125,8 +126,9 @@ export class TreasurySetup {
           const count=Number(this.ledger.db.prepare("SELECT COUNT(*) AS count FROM recipient_channels WHERE amount<>'0' AND state<>'connecting'").get()!.count)
           const latest=this.ledger.db.prepare('SELECT state FROM recipient_channels WHERE public_key=?').get(publicKey)
           const refill=this.ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
+          const rebalancing=this.ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()
           const otherOpening=this.ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE public_key<>? AND state IN ('opening','channel-pending','unknown')").get(publicKey)
-          if(!refill&&!otherOpening&&count<this.maxChannels&&(!latest||latest.state==='connecting')){
+          if(!refill&&!rebalancing&&!otherOpening&&count<this.maxChannels&&(!latest||latest.state==='connecting')){
             this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'opening',NULL,NULL,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state='opening',amount=excluded.amount,error='',updated_at=excluded.updated_at").run(publicKey,String(this.channelFunding),Date.now());acquired=true
           }
           this.ledger.db.exec('COMMIT')
@@ -143,6 +145,7 @@ export class TreasurySetup {
 }
 
 export function liquidityTables(ledger:PaymentLedger){
+  rebalanceTables(ledger.db)
   ledger.db.exec(`CREATE TABLE IF NOT EXISTS liquidity_channel_jobs(id TEXT PRIMARY KEY,public_key TEXT NOT NULL,state TEXT NOT NULL,amount TEXT NOT NULL,temporary_id TEXT,channel_id TEXT,before_ids TEXT NOT NULL,created_at INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS one_liquidity_open ON liquidity_channel_jobs((1)) WHERE state IN ('opening','pending','unknown');
     CREATE TABLE IF NOT EXISTS liquidity_goals(public_key TEXT PRIMARY KEY,target TEXT NOT NULL);

@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowLeft,Check,LoaderCircle} from 'lucide-react'
+import {ArrowLeft,Check,LoaderCircle,RotateCcw} from 'lucide-react'
 import {ccc} from '@ckb-ccc/core'
 import {JoyIdA} from '@ckb-ccc/joy-id/advanced'
 import {buildJoyIDURL,DappRequestType,openPopup} from '@joyid/common'
@@ -66,14 +66,35 @@ export default function WalletSend({wallet,source,onClose}:{wallet:Wallet;source
     return()=>clearInterval(timer)
   })
   const intent=quote?JSON.parse(quote.message) as WalletPaymentIntent:null
-  return <section ref={panel} className="treasury-panel treasury-config-panel" aria-label="Send wallet funds"><div className="treasury-section-heading treasury-section-heading-review"><button type="button" className="header-mark header-icon form-action-icon" aria-label="Close wallet send" title="back" onClick={onClose}><ArrowLeft strokeWidth={2.5}/></button><h2>Send</h2></div>
+  return <section ref={panel} className="treasury-panel treasury-config-panel wallet-transfer-panel" aria-label="Send wallet funds"><div className="treasury-section-heading treasury-section-heading-review"><button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="Close wallet send" title="back" onClick={onClose}><ArrowLeft strokeWidth={2.5}/></button><h2>Send</h2></div>
     <div className="treasury-form treasury-flow-form"><p className="flow-help">Send CKB from {source==='tap'?'your Tap wallet':'your selected Fiber node'}. Every payment requires your approval in JoyID.</p>
-      {intent?<><p>{formatAmount(intent.amount)} CKB · maximum fee {formatAmount(intent.maxFee)} CKB</p><p className="wallet-receive-detail">{intent.withdrawal?.address??intent.destination}</p>{intent.withdrawal&&<p className="flow-help">Tap will send this amount on-chain after receiving your Fiber payment or reserving your Tap balance. Tap pays the CKB network fee. The channel stays open; the payout waits for chain confirmation.</p>}<div className="flow-form-actions"><button type="button" className="header-mark header-icon form-action-icon" aria-label="approve wallet payment" title="approve payment" disabled={busy} onClick={approve}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<Check strokeWidth={2.5}/>}</button><button type="button" className="header-mark header-icon form-action-icon" aria-label="back to wallet payment" title="back" disabled={busy} onClick={()=>void editQuote()}><ArrowLeft strokeWidth={2.5}/></button></div></>:recovery?<button type="button" className="secondary" disabled={busy} onClick={()=>void check()}>check saved payment</button>:<form onSubmit={event=>{event.preventDefault();void prepare()}}>
+      {intent?<><p>{formatAmount(intent.amount)} CKB · maximum fee {formatAmount(intent.maxFee)} CKB</p><p className="wallet-receive-detail">{intent.withdrawal?.address??intent.destination}</p>{intent.withdrawal&&<p className="flow-help">Tap will send this amount on-chain after receiving your Fiber payment or reserving your Tap balance. Tap pays the CKB network fee. The channel stays open; the payout waits for chain confirmation.</p>}
+        <div className="flow-form-actions wallet-transfer-actions">
+          <div>
+            <button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="back to wallet payment" title="back" disabled={busy} onClick={()=>void editQuote()}><ArrowLeft strokeWidth={2.5}/></button>
+            <p className="flow-help">back</p>
+          </div>
+          <div>
+            <button type="button" className="header-mark header-icon form-action-icon flow-review-icon" aria-label="approve wallet payment" title="approve payment" disabled={busy} onClick={approve}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<Check strokeWidth={2.5}/>}</button>
+            <p className="flow-help">approve payment</p>
+          </div>
+        </div>
+      </>:recovery?<div className="flow-form-actions wallet-transfer-actions">
+        <div>
+          <button type="button" className="header-mark header-icon form-action-icon" aria-label="check saved payment" title="check saved payment" disabled={busy} onClick={()=>void check()}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<RotateCcw strokeWidth={2.5}/>}</button>
+          <p className="flow-help">check saved payment</p>
+        </div>
+      </div>:<form onSubmit={event=>{event.preventDefault();void prepare()}}>
         <div className="flow-field"><label htmlFor="wallet-send-kind">Send with</label><p className="flow-help">Paste a text invoice, enter a node public key for keysend, or withdraw to a CKB address.</p><select id="wallet-send-kind" value={kind} onChange={event=>{setKind(event.target.value as WalletPaymentKind);setDestination('')}} disabled={busy}><option value="invoice">Fiber invoice</option><option value="keysend">Fiber keysend</option><option value="onchain">On-chain CKB</option></select></div>
         <div className="flow-field"><label htmlFor="wallet-send-destination">{kind==='invoice'?'Invoice':kind==='onchain'?'CKB address':'Receiving public key'}</label><textarea id="wallet-send-destination" value={destination} onChange={event=>setDestination(event.target.value)} disabled={busy} rows={3}/></div>
         {kind!=='invoice'&&<div className="flow-field"><label htmlFor="wallet-send-amount">Amount (CKB)</label><input id="wallet-send-amount" inputMode="decimal" value={amount} disabled={busy} onChange={event=>{if(/^\d*(?:\.\d{0,8})?$/.test(event.target.value))setAmount(event.target.value)}}/></div>}
         <div className="flow-field"><label htmlFor="wallet-send-fee">Maximum routing fee (CKB)</label><p className="flow-help">The amount plus this maximum must fit your spendable balance. Only the actual routing fee is charged.</p><input id="wallet-send-fee" inputMode="decimal" value={fee} disabled={busy} onChange={event=>{if(/^\d*(?:\.\d{0,8})?$/.test(event.target.value))setFee(event.target.value)}}/></div>
-        <div className="flow-form-actions"><button type="submit" className="header-mark header-icon form-action-icon" aria-label="review wallet payment" title="review payment" disabled={busy}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<Check strokeWidth={2.5}/>}</button></div>
+        <div className="flow-form-actions wallet-transfer-actions">
+          <div>
+            <button type="submit" className="header-mark header-icon form-action-icon flow-review-icon" aria-label="review wallet payment" title="review payment" disabled={busy}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<Check strokeWidth={2.5}/>}</button>
+            <p className="flow-help">review payment</p>
+          </div>
+        </div>
       </form>}
       {payment&&<p className="flow-help wallet-receive-detail" role="status">{payment.status}{payment.transactionHash?` · ${payment.transactionHash}`:payment.hash?` · ${payment.hash}`:''}</p>}{problem&&<p className="flow-help" role="alert">{problem.toLowerCase()}</p>}
     </div></section>

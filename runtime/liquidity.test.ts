@@ -177,3 +177,19 @@ test('funding wallet liquidity includes only canonical six-confirmation plain CK
   const manager=new LiquidityManager(f.setup,f.policy)
   try{assert.equal(await manager.walletBalance(),ckb('100'));assert.equal(channelSpendable({...f.channels[0],offered_tlc_balance:ccc.numToHex(ckb('800'))}),ckb('100'))}finally{f.ledger.close()}
 })
+test('rebalancing runs before new funding and uncertain rebalances block both initial and refill allocations',async()=>{
+  const f=fixture()
+  try{
+    let calls=0
+    f.manager.rebalancer.once=async()=>{calls++;return {handled:true,message:'channel rebalancing in progress'}}
+    await f.manager.once(true)
+    assert.equal(calls,1);assert.equal(f.opens,0)
+    assert.equal(JSON.parse(f.ledger.db.prepare('SELECT snapshot FROM liquidity_status').get()!.snapshot as string).message,'channel rebalancing in progress')
+    f.ledger.db.prepare("INSERT INTO rebalance_jobs(id,source,destination,public_key,amount,max_fee,expected_fee,route,state,created_at) VALUES('unknown','a','b',?,'1','0','0','[]','unknown',?)").run(key,Date.now())
+    f.manager.rebalancer.once=async()=>({handled:false,message:'simultaneous manager'})
+    await f.manager.once(true);assert.equal(f.opens,0,'funding admission rechecks the shared durable rebalance guard')
+    const other='0x02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5'
+    f.peerKeys.push(other);f.ledger.db.prepare('INSERT INTO treasury_setups VALUES(?,?,?)').run(`0x${'44'.repeat(32)}`,owner,other)
+    await f.setup.once();assert.equal(f.opens,0,'initial setup also observes unresolved rebalancing')
+  }finally{f.ledger.close()}
+})

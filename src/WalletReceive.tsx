@@ -48,15 +48,31 @@ export default function WalletReceive({wallet,source,onClose}:{wallet:Wallet;sou
     finally{lock.current=false;if(alive.current)setBusy(false)}
   }
   const copy=async(value:string)=>{try{await navigator.clipboard.writeText(value);wallet.notify('receive details copied')}catch{wallet.notify('copy failed','error')}}
-  return <section ref={panel} className="treasury-panel treasury-config-panel" aria-label="Receive wallet funds">
-    <div className="treasury-section-heading treasury-section-heading-review"><button type="button" className="header-mark header-icon form-action-icon" aria-label="Close wallet receive" title="back" onClick={onClose}><ArrowLeft strokeWidth={2.5}/></button><h2>Receive</h2></div>
+  return <section ref={panel} className="treasury-panel treasury-config-panel wallet-transfer-panel" aria-label="Receive wallet funds">
+    <div className="treasury-section-heading treasury-section-heading-review"><button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="Close wallet receive" title="back" onClick={onClose}><ArrowLeft strokeWidth={2.5}/></button><h2>Receive</h2></div>
     <div className="treasury-form treasury-flow-form">
       <div className="flow-field"><label htmlFor="wallet-receive-method">Receive with</label><p className="flow-help">Receive into {source==='tap'?'your Tap wallet':'your selected node'}. These funds do not enter a salary treasury.</p><select id="wallet-receive-method" value={method} onChange={event=>setMethod(event.target.value)}><option value="invoice">Fiber invoice</option>{info?.keysend&&<option value="keysend">Fiber keysend</option>}{info?.onchainAddress&&<option value="onchain">On-chain CKB</option>}</select></div>
       {info&&<p className="flow-help">{info.help}</p>}
       {method==='invoice'?<>
-        {!invoice?<form onSubmit={event=>{event.preventDefault();void generate()}}><div className="flow-field"><label htmlFor="wallet-receive-amount">Amount (CKB)</label><p className="flow-help">The sender will pay this exact amount. Share the invoice text or QR code.</p><input id="wallet-receive-amount" inputMode="decimal" value={amount} onChange={event=>{if(/^\d*(?:\.\d{0,8})?$/.test(event.target.value))setAmount(event.target.value)}} disabled={busy}/></div><div className="flow-form-actions"><button type="submit" className="header-mark header-icon form-action-icon receive-generate-button" aria-label="generate wallet invoice" disabled={busy||!info?.canInvoice}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<FileText strokeWidth={2.5}/>}<span>generate invoice</span></button></div></form>:<><InvoicePreview value={invoice.invoice} label="Fiber invoice" notify={wallet.notify} action={<button type="button" className="header-mark header-icon form-action-icon" aria-label={invoice.status==='paid'?'new wallet invoice':'reset wallet invoice'} title={invoice.status==='paid'?'new invoice':'reset'} onClick={()=>void reset()} disabled={busy}><RotateCcw strokeWidth={2.5}/></button>}/><p className="flow-help" role="status">{invoice.status==='paid'?'payment received':invoice.status==='cancelled'?'invoice cancelled':'waiting for payment'}</p></>}
+        {!invoice?<form onSubmit={event=>{event.preventDefault();void generate()}}>
+          <div className="flow-field"><label htmlFor="wallet-receive-amount">Amount (CKB)</label><p className="flow-help">The sender will pay this exact amount. Share the invoice text or QR code.</p><input id="wallet-receive-amount" inputMode="decimal" value={amount} onChange={event=>{if(/^\d*(?:\.\d{0,8})?$/.test(event.target.value))setAmount(event.target.value)}} disabled={busy}/></div>
+          <div className="flow-form-actions wallet-transfer-actions">
+            <div>
+              <button type="submit" className="header-mark header-icon form-action-icon" aria-label="generate wallet invoice" title="generate invoice" disabled={busy||!info?.canInvoice}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<FileText strokeWidth={2.5}/>}</button>
+              <p className="flow-help">generate invoice</p>
+            </div>
+          </div>
+        </form>:<><InvoicePreview value={invoice.invoice} label="Fiber invoice" notify={wallet.notify} action={<button type="button" className="header-mark header-icon form-action-icon" aria-label={invoice.status==='paid'?'new wallet invoice':'reset wallet invoice'} title={invoice.status==='paid'?'new invoice':'reset'} onClick={()=>void reset()} disabled={busy}><RotateCcw strokeWidth={2.5}/></button>}/><p className="flow-help" role="status">{invoice.status==='paid'?'payment received':invoice.status==='cancelled'?'invoice cancelled':'waiting for payment'}</p></>}
         {info&&!info.canInvoice&&<p className="flow-help" role="status">your node currently permits balance reading only. its operator must enable wallet operations to create invoices.</p>}
-      </>:info&&<div className="flow-field"><label>{method==='keysend'?'Receiving public key':'On-chain funding address'}</label><p className="flow-help">{method==='keysend'?'The sender enters this public key and chooses a CKB amount.':source==='tap'?'This is your Tap wallet deposit address. Deposits are credited after six confirmations and do not enter a salary treasury.':'This address receives on-chain CKB. A deposit here does not immediately increase your channel balance.'}</p><output className="wallet-receive-detail">{method==='keysend'?info.publicKey:info.onchainAddress}</output><button type="button" className="header-mark header-icon form-action-icon" aria-label="copy wallet receive details" onClick={()=>void copy(method==='keysend'?info.publicKey:info.onchainAddress!)}><Copy strokeWidth={2.5}/></button></div>}
+      </>:info&&<>
+        <div className="flow-field"><label>{method==='keysend'?'Receiving public key':'On-chain funding address'}</label><p className="flow-help">{method==='keysend'?'The sender enters this public key and chooses a CKB amount.':source==='tap'?'This is your Tap wallet deposit address. Deposits are credited after six confirmations and do not enter a salary treasury.':'This address receives on-chain CKB. A deposit here does not immediately increase your channel balance.'}</p><output className="wallet-receive-detail">{method==='keysend'?info.publicKey:info.onchainAddress}</output></div>
+        <div className="flow-form-actions wallet-transfer-actions">
+          <div>
+            <button type="button" className="header-mark header-icon form-action-icon" aria-label="copy wallet receive details" title="copy receive details" onClick={()=>void copy(method==='keysend'?info.publicKey:info.onchainAddress!)}><Copy strokeWidth={2.5}/></button>
+            <p className="flow-help">copy {method==='keysend'?'public key':'address'}</p>
+          </div>
+        </div>
+      </>}
       {problem&&<p className="flow-help" role="alert">{problem.toLowerCase()}</p>}
     </div>
   </section>

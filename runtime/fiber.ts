@@ -2,7 +2,8 @@ import { ccc } from '@ckb-ccc/core'
 
 export interface FiberPayment { payment_hash: string; status: 'Created' | 'Inflight' | 'InFlight' | 'Success' | 'Succeeded' | 'Failed'; fee: string; failed_error?: string | null }
 export interface FiberInvoice { currency: string; amount?: string | null; data: { payment_hash: string; timestamp: string; attrs: Record<string, unknown>[] } }
-export interface FiberChannel {channel_id:string;pubkey:string;state:{state_name:string;state_flags?:string};enabled:boolean;local_balance:string;offered_tlc_balance:string;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;created_at?:string;channel_outpoint?:string|null;failure_detail?:string|null}
+export interface FiberChannel {channel_id:string;pubkey:string;state:{state_name:string;state_flags?:string};enabled:boolean;local_balance:string;offered_tlc_balance:string;remote_balance?:string;received_tlc_balance?:string;funding_udt_type_script?:unknown;is_one_way?:boolean;is_acceptor?:boolean;created_at?:string;channel_outpoint?:string|null;failure_detail?:string|null}
+export interface FiberRouterHop {target:string;channel_outpoint:string;amount_received:string;incoming_tlc_expiry:string}
 export function channelSpendable(channel:FiberChannel){
   if(channel.state.state_name!=='ChannelReady'||!channel.enabled||channel.funding_udt_type_script||(channel.is_one_way&&channel.is_acceptor))return 0n
   const balance=BigInt(channel.local_balance)-BigInt(channel.offered_tlc_balance)
