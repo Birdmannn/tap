@@ -452,7 +452,8 @@ footer { background: #000; padding-inline: 24px; }
 .wallet-treasury-grid { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; border: 1px solid #dedede; }
 .wallet-treasury-address-row { min-width: 0; padding: 20px; }
 .wallet-treasury-identity { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); border-top: 1px solid #dedede; border-bottom: 1px solid #dedede; align-items: stretch; }
-.wallet-treasury-name { font-family: 'Redaction 35', Times, serif; font-style: italic; font-size: clamp(24px, 2.6vw, 36px); font-weight: 400; letter-spacing: -.6px; margin: 0; padding: 22px 20px; overflow-wrap: anywhere; align-self: center; }
+.wallet-treasury-name { position: relative; display: flex; align-items: center; font-family: 'Redaction 35', Times, serif; font-style: italic; font-size: clamp(24px, 2.6vw, 36px); font-weight: 400; letter-spacing: -.6px; margin: 0; padding: 22px 20px; overflow-wrap: anywhere; align-self: stretch; }
+.wallet-treasury-name::after { content: ''; position: absolute; inset: -1px; z-index: 1; border: 1px solid #000; pointer-events: none; }
 .wallet-treasury-status { border-left: 1px solid #dedede; display: flex; align-items: center; justify-content: center; }
 .wallet-treasury-status > .treasury-metric-icon { width: 100%; gap: 8px; padding-inline: 8px; }
 .wallet-treasury-metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 0; }
@@ -472,7 +473,13 @@ footer { background: #000; padding-inline: 24px; }
 button.treasury-metric-icon { cursor: pointer; }
 .treasury-metric-icon:is(:hover, :focus-visible) { outline: 0; background: #00000004; transform: none; z-index: 3; }
 .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
-.treasury-remaining-fill { position: absolute; inset: 0; background: #dedede; transform-origin: left center; pointer-events: none; transition: transform 650ms cubic-bezier(.22, 1, .36, 1); }
+.treasury-remaining-fill { position: absolute; inset: 0; background: #dedede; transform-origin: left center; pointer-events: none; transition: transform 650ms cubic-bezier(.22, 1, .36, 1); mask-image: linear-gradient(#000, #000), url('/water-edge.svg'); mask-size: calc(100% - 16px) 100%, 24px 192px; mask-position: left top, right top; mask-repeat: no-repeat, repeat-y; mask-mode: alpha; animation: treasury-water-edge 8.7s linear infinite; animation-delay: var(--water-delay, 0s); }
+@keyframes treasury-water-edge {
+  0% { mask-position: left top, right 0; }
+  37% { mask-position: left top, right -66px; }
+  71% { mask-position: left top, right -140px; }
+  100% { mask-position: left top, right -192px; }
+}
 .treasury-siphoned-icon > svg { position: relative; }
 .treasury-metric-content { position: relative; display: inline-flex; align-items: center; gap: inherit; }
 .treasury-metric-content::after { content: ''; position: absolute; left: 0; right: 0; bottom: -2px; height: 1px; background: currentColor; opacity: 0; transition: opacity 150ms ease; }
@@ -519,6 +526,7 @@ button.treasury-metric-icon { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   .treasury-metric-icon svg, .treasury-metric-tooltip, .treasury-remaining-fill { transition: none; }
+  .treasury-remaining-fill { animation: none; }
   .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
   .treasury-config-panel { animation: none; }
   .treasury-tap-mark-active img { animation: none; }

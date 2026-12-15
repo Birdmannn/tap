@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Activity, ArrowDown, ArrowUp, Check, ClockFading, Copy, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
@@ -70,6 +70,7 @@ export interface ListedTreasury {
 
 export default function WalletTreasury({ treasury, notify, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; notify:Wallet['notify']; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
   const { id, address, plan, preview, activity } = treasury
+  const waterDelay=useMemo(()=>`-${Array.from(id).reduce((sum,char)=>sum+char.charCodeAt(0),0)%137/10}s`,[id])
   const active = !preview && activity?.active === true
   const rate = BigInt(activity?.payment??'0')
   const period = ratePeriod(activity?.interval ?? plan.interval)
@@ -107,7 +108,7 @@ export default function WalletTreasury({ treasury, notify, onConfig, configOpen,
       <Metric clickTooltip icon={plan.destroyAt === null ? OctagonMinus : OctagonX} value={plan.destroyAt === null ? 'never' : new Date(plan.destroyAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} tooltip={destruction} />
       <Metric clickTooltip icon={Pocket} value={!savings||activity?savingsChange:undefined} tooltip={savingsTooltip} />
       <Metric clickTooltip icon={Droplets} value={siphoned!==undefined?<Ckb amount={siphoned} />:undefined} className="treasury-siphoned-icon" tooltip={siphonedTooltip}>
-        {remainingShare!==null&&<span className="treasury-remaining-fill" aria-hidden="true" style={{ transform: `scaleX(${remainingShare})` }} />}
+        {remainingShare!==null&&<span className="treasury-remaining-fill" aria-hidden="true" style={{ transform: `scaleX(${remainingShare})`,'--water-delay':waterDelay } as CSSProperties} />}
       </Metric>
       <Metric clickTooltip icon={HandCoins} value={activity?<Ckb amount={BigInt(activity.rewards)} />:undefined} tooltip={rewardsTooltip} />
       <Metric hideTooltip icon={Settings2} tooltip="view the saved settings for this treasury." onClick={() => onConfig(id)} expanded={configOpen} controls="header-setup-slot" />
