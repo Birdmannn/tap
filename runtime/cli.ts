@@ -13,6 +13,7 @@ import {TreasurySetup} from './treasurySetup.ts'
 import {recipientConnections} from './recipientConnections.ts'
 import {LiquidityManager} from './liquidity.ts'
 import {liquidityPolicy} from './liquidityPolicy.ts'
+import {configuredCapital} from './operatorKeys.ts'
 
 async function main() {
   const command = process.argv[2] ?? 'doctor', deploymentFile = process.env.TAP_RESERVE_DEPLOYMENT_FILE
@@ -58,7 +59,12 @@ async function main() {
     const policy=liquidityPolicy()
     const setup=new TreasurySetup(client,deployment,fiber,ledger,await recipientConnections(),ccc.fixedPointFrom(process.env.TAP_CHANNEL_FUNDING_CKB||'1000'),Number(process.env.TAP_CHANNEL_LIMIT||'16'))
     const liquidity=new LiquidityManager(setup,policy)
-    if(command==='liquidity') {console.log(JSON.stringify({...await liquidity.inspect(),rebalancing:ledger.db.prepare('SELECT id,source,destination,amount,state,hash,fee,created_at,error FROM rebalance_jobs ORDER BY created_at DESC LIMIT 5').all()},(_,value)=>typeof value==='bigint'?String(value):value,2));return}
+    if(command==='capital'||command==='capital-once'){
+      if(command==='capital-once'){const capital=await configuredCapital(setup);if(!capital)throw new Error('Configure the operator funding and payout keys for cash management.');await capital.once()}
+      const saved=ledger.db.prepare('SELECT snapshot FROM operator_capital_status').get()
+      console.log(JSON.stringify({status:saved?JSON.parse(saved.snapshot as string):null,jobs:ledger.db.prepare('SELECT id,direction,amount,hash,state,error,created_at,updated_at FROM operator_capital_jobs ORDER BY created_at DESC LIMIT 5').all().map(row=>({...row,amountCkb:ccc.fixedPointToString(BigInt(row.amount as string))}))},null,2));return
+    }
+    if(command==='liquidity') {console.log(JSON.stringify({...await liquidity.inspect(),rebalancing:ledger.db.prepare('SELECT id,source,destination,amount,state,hash,fee,created_at,error FROM rebalance_jobs ORDER BY created_at DESC LIMIT 5').all(),migrations:ledger.db.prepare('SELECT id,public_key,old_id,new_id,donor_ids,reuse,amount,phase,close_hash,retired,error,updated_at FROM channel_migrations ORDER BY created_at DESC LIMIT 5').all()},(_,value)=>typeof value==='bigint'?String(value):value,2));return}
     if(command==='liquidity-once') {await liquidity.once(true);console.log(ledger.db.prepare('SELECT snapshot FROM liquidity_status WHERE id=1').get()?.snapshot);return}
     if(command==='liquidity-retry'){await liquidity.retryFailed(process.argv[3]);console.log('Verified unfunded channel failure reconciled; failure history retained.');return}
     if(command==='rebalance'){
@@ -67,7 +73,7 @@ async function main() {
       if(!source||!destination||!raw||!/^\d+(?:\.\d{1,8})?$/.test(raw))throw new Error('Use rebalance <donor-channel-id> <receiving-channel-id> <amount-ckb>.')
       console.log(JSON.stringify(await liquidity.rebalancer.move(source,destination,ccc.fixedPointFrom(raw),channels)));return
     }
-    const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger,liquidity,policy)
+    const worker = new ReleaseWorker(new ccc.SignerCkbPrivateKey(client, key), deployment, fiber, ledger,liquidity,policy,command==='watch')
     const deposits = new TreasuryDeposits(worker.signer, deployment, fiber, ledger)
     if (command === 'deposit-invoice') { console.log(JSON.stringify(await deposits.create(process.argv[3], process.argv[4], BigInt(process.argv[5])), null, 2)); return }
     if (command === 'deposit-status') {
@@ -77,7 +83,7 @@ async function main() {
     }
     if (command === 'deposit-rebroadcast') { console.log(await deposits.rebroadcast(process.argv[3])); return }
     if (command === 'rebroadcast') { console.log(await worker.rebroadcast(process.argv[3] as ccc.Hex)); return }
-    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, liquidity, liquidity-once, liquidity-retry <job-id>, rebalance <donor-channel> <receiving-channel> <CKB>, register, balance, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
+    if (command !== 'once' && command !== 'watch') throw new Error('Use doctor, capital, capital-once, liquidity, liquidity-once, liquidity-retry <job-id>, rebalance <donor-channel> <receiving-channel> <CKB>, register, balance, import-release, once, watch, quote, pay, rebroadcast, deposit-invoice, deposit-status, or deposit-rebroadcast.')
     let lastLiquidityNotice=''
     do {
       try { await worker.once() } catch (error) {

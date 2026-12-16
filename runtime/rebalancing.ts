@@ -137,7 +137,7 @@ export class ChannelRebalancer {
     try{
       const budget=this.budget()
       const recent=ledger.db.prepare('SELECT checked_at FROM rebalance_attempts WHERE destination=?').get(destination.channel_id)
-      if((recent&&Date.now()-Number(recent.checked_at)<p.cooldown*1000)||ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown')").get()||budget.count>=p.dailyAttempts||budget.reserved+maxFee>p.dailyFee){ledger.db.exec('ROLLBACK');return {handled:false,message:'rebalance is pending, cooling down, or its daily operator fee/attempt budget is exhausted'}}
+      if((recent&&Date.now()-Number(recent.checked_at)<p.cooldown*1000)||ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown')").get()||ledger.db.prepare("SELECT 1 FROM channel_recycling WHERE state<>'done'").get()||ledger.db.prepare("SELECT 1 FROM channel_migrations WHERE phase NOT IN ('done','failed')").get()||budget.count>=p.dailyAttempts||budget.reserved+maxFee>p.dailyFee){ledger.db.exec('ROLLBACK');return {handled:false,message:'rebalance is pending, cooling down, or its daily operator fee/attempt budget is exhausted'}}
       ledger.db.prepare("INSERT INTO rebalance_jobs(id,source,destination,public_key,amount,max_fee,expected_fee,route,state,created_at) VALUES(?,?,?,?,?,?,?,?,'submitting',?)").run(id,source.channel_id,destination.channel_id,nodePublicKey(destination.pubkey),String(amount),String(maxFee),String(fee),JSON.stringify(route),Date.now())
       ledger.db.prepare('INSERT INTO rebalance_attempts VALUES(?,?,?) ON CONFLICT(destination) DO UPDATE SET checked_at=excluded.checked_at,message=excluded.message').run(destination.channel_id,Date.now(),'circular payment submitted')
       ledger.db.exec('COMMIT')
@@ -151,6 +151,7 @@ export class ChannelRebalancer {
   }
   async once(channels:FiberChannel[],peers:PeerLiquidity[]):Promise<RebalanceResult>{
     const {db}=this.setup.ledger,p=this.policy
+    if(db.prepare("SELECT 1 FROM channel_migrations WHERE phase NOT IN ('done','failed')").get())return {handled:true,message:'preserving channel balances during the saved migration'}
     const pending=db.prepare("SELECT * FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get() as unknown as Job|undefined
     if(pending)return this.reconcile(pending)
     if(!p.enabled)return {handled:false,message:'channel rebalancing disabled'}

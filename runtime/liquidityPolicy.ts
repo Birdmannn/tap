@@ -3,11 +3,13 @@ import type {ReserveState} from '../src/enforcedTreasury.ts'
 import type {PaymentLedger} from './ledger.ts'
 import {nodePublicKey} from '../src/treasuryRecipient.ts'
 import {paymentForBalance} from '../src/treasuryFlow.ts'
+import {configuredCapitalPolicy} from './capitalPolicy.ts'
 
 export interface LiquidityPolicy {
   walletLow:bigint; walletReserve:bigint; walletFeeBuffer:bigint
   nodeLow:bigint; nodeTarget:bigint; peerLow:bigint; peerTarget:bigint; routingPeer?:string
   lowSeconds:number; targetSeconds:number; maxChannels:number; maxPeerChannels:number
+  prefundChannels:number
   channelFunding:bigint; fundingBudget:bigint; acceptanceFunding:bigint
   settlementSeconds:number; exposurePercent:number; checkSeconds:number
 }
@@ -30,8 +32,14 @@ export function liquidityPolicy(env:Record<string,string|undefined>=process.env)
     routingPeer:env.TAP_LIQUIDITY_ROUTING_PEER?nodePublicKey(env.TAP_LIQUIDITY_ROUTING_PEER):undefined,
     lowSeconds:integer('TAP_LIQUIDITY_LOW_SECONDS',1800,60,604800),targetSeconds:integer('TAP_LIQUIDITY_TARGET_SECONDS',7200,60,604800),
     maxChannels:integer('TAP_LIQUIDITY_CHANNEL_LIMIT',16,1,100),maxPeerChannels:integer('TAP_LIQUIDITY_PEER_CHANNEL_LIMIT',12,1,100),
+    prefundChannels:integer('TAP_LIQUIDITY_PREFUND_CHANNELS',12,0,100),
     channelFunding:money('TAP_LIQUIDITY_CHANNEL_FUNDING_CKB','1000'),fundingBudget:money('TAP_LIQUIDITY_FUNDING_BUDGET_CKB','20000'),acceptanceFunding:money('TAP_LIQUIDITY_ACCEPTANCE_CKB','200'),
     settlementSeconds:integer('TAP_REIMBURSEMENT_SECONDS',604800,60,2592000),exposurePercent:integer('TAP_REIMBURSEMENT_EXPOSURE_PERCENT',75,1,95),checkSeconds:integer('TAP_LIQUIDITY_CHECK_SECONDS',5,1,60),
+  }
+  const capital=configuredCapitalPolicy(env)
+  if(capital){
+    p.walletReserve=p.walletReserve>capital.fundingLow?p.walletReserve:capital.fundingLow
+    p.walletLow=p.walletLow>capital.fundingTarget?p.walletLow:capital.fundingTarget
   }
   if(p.peerTarget<=p.peerLow||p.nodeTarget<=p.nodeLow||p.targetSeconds<=p.lowSeconds||p.walletLow<=p.walletReserve||p.channelFunding<ccc.fixedPointFrom('200')||p.fundingBudget<p.channelFunding||p.acceptanceFunding<ccc.fixedPointFrom('200')||p.acceptanceFunding>ccc.fixedPointFrom('1000')||p.maxPeerChannels>p.maxChannels)throw new Error('Liquidity targets and funding limits are inconsistent.')
   return p

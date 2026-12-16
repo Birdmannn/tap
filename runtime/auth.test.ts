@@ -23,7 +23,9 @@ test('JoyID SEC1 registry keys and CCC coordinate keys bind the same verified pa
     const signature = { ...p.signature, identity: JSON.stringify({ ...JSON.parse(p.signature.identity), publicKey: key }) }
     await verifyOwnerIntent('read my node balance', signature, p.address, p.registry)
   }
-  for (const key of [null, '', `05${publicKey}`, `02${publicKey.slice(0, 64)}`, `${publicKey}00`, 'gg'.repeat(64)]) assert.equal(normalizeJoyIdPublicKey(key), undefined)
+  // Adding one byte can accidentally form a valid SEC1 encoding when the
+  // random coordinates begin with 04. Two extra bytes are always invalid.
+  for (const key of [null, '', `05${publicKey}`, `02${publicKey.slice(0, 64)}`, `${publicKey}0000`, 'gg'.repeat(64)]) assert.equal(normalizeJoyIdPublicKey(key), undefined)
 })
 test('normalizing a JoyID key never accepts a different wallet, key, algorithm or revoked credential', async () => {
   const p = await proof('read my node balance'), publicKey = JSON.parse(p.signature.identity).publicKey as string

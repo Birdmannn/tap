@@ -1,3 +1,4 @@
+import {forgetTreasuryDiscovery} from './treasuryDiscoveryCache'
 import {forgetNodeReads} from './nodeReadSession'
 import {revokeNodeRead} from './depositApi'
 import { ccc } from '@ckb-ccc/core'
@@ -111,6 +112,7 @@ export function useJoyId() {
     setNotice('')
     // Clear before awaiting anything so a slow read cannot restore the grant.
     // Server revocation is best effort when the device is offline.
+    forgetTreasuryDiscovery(joyIdSigner)
     const nodeReads=forgetNodeReads(address)
     void Promise.allSettled(nodeReads.map(session=>revokeNodeRead(session.token)))
     try {

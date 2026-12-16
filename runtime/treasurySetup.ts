@@ -5,6 +5,10 @@ import {nodePublicKey} from '../src/treasuryRecipient.ts'
 import {FiberClient} from './fiber.ts'
 import {PaymentLedger} from './ledger.ts'
 import {rebalanceTables} from './rebalancing.ts'
+import {capitalTables} from './capitalTables.ts'
+import {configuredCapitalPolicy} from './capitalPolicy.ts'
+import {PersonalNodeFunding} from './nodeFunding.ts'
+import {liquidityPolicy} from './liquidityPolicy.ts'
 
 export interface RecipientConnection {
   publicKey:string; rpcUrl:string; token?:string; p2pAddress?:string
@@ -111,7 +115,7 @@ export class TreasurySetup {
         // A submitted or ambiguous open is never repeated, including after restart.
         if(job&&job.state!=='connecting')continue
         if(job&&Date.now()-Number(job.updated_at)<10_000)continue
-        if(channels.filter(c=>c.state.state_name!=='Closed').length>=this.maxChannels)continue
+        if(channels.filter(c=>c.state.state_name!=='Closed').length>=Math.max(1,this.maxChannels-1))continue
         const config=this.connections.find(c=>c.publicKey===publicKey)
         try{
           const {peers}=await this.fiber.call<{peers:{pubkey:string}[]}>('list_peers')
@@ -124,6 +128,12 @@ export class TreasurySetup {
         }catch{
           this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'connecting',NULL,NULL,?,'node not reachable; make it discoverable or configure its peer address',?) ON CONFLICT(public_key) DO UPDATE SET error=excluded.error,updated_at=excluded.updated_at WHERE state='connecting'").run(publicKey,String(this.channelFunding),Date.now());continue
         }
+        if(configuredCapitalPolicy()){
+          const policy=liquidityPolicy(),wallet=await new PersonalNodeFunding(this,policy).confirmedWallet(this.fiber)
+          if(wallet.confirming||wallet.amount<this.channelFunding+policy.walletReserve+policy.walletFeeBuffer){
+            this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'connecting',NULL,NULL,?,'waiting for confirmed operator cash above its protected reserve',?) ON CONFLICT(public_key) DO UPDATE SET error=excluded.error,updated_at=excluded.updated_at WHERE state='connecting'").run(publicKey,String(this.channelFunding),Date.now());continue
+          }
+        }
         this.ledger.db.exec('BEGIN IMMEDIATE')
         let acquired=false
         try{
@@ -134,8 +144,11 @@ export class TreasurySetup {
           const refill=this.ledger.db.prepare("SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown')").get()
           const rebalancing=this.ledger.db.prepare("SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown')").get()
           const personalFunding=this.ledger.db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown')").get()
+          const recycling=this.ledger.db.prepare("SELECT 1 FROM channel_recycling WHERE state<>'done'").get()
+          const migrating=this.ledger.db.prepare("SELECT 1 FROM channel_migrations WHERE phase NOT IN ('done','failed')").get()
+          const capital=this.ledger.db.prepare("SELECT 1 FROM operator_capital_jobs WHERE state NOT IN ('done','failed')").get()
           const otherOpening=this.ledger.db.prepare("SELECT 1 FROM recipient_channels WHERE public_key<>? AND state IN ('opening','channel-pending','unknown')").get(publicKey)
-          if(!refill&&!rebalancing&&!personalFunding&&!otherOpening&&count<this.maxChannels&&(!latest||latest.state==='connecting')){
+          if(!refill&&!rebalancing&&!personalFunding&&!recycling&&!migrating&&!capital&&!otherOpening&&count<this.maxChannels&&(!latest||latest.state==='connecting')){
             this.ledger.db.prepare("INSERT INTO recipient_channels VALUES(?,'opening',NULL,NULL,?,'',?) ON CONFLICT(public_key) DO UPDATE SET state='opening',amount=excluded.amount,error='',updated_at=excluded.updated_at").run(publicKey,String(this.channelFunding),Date.now());acquired=true
           }
           this.ledger.db.exec('COMMIT')
@@ -152,7 +165,15 @@ export class TreasurySetup {
 }
 
 export function liquidityTables(ledger:PaymentLedger){
+  capitalTables(ledger.db)
   rebalanceTables(ledger.db)
+  ledger.db.exec(`CREATE TABLE IF NOT EXISTS channel_migrations(id TEXT PRIMARY KEY,public_key TEXT NOT NULL,owner TEXT NOT NULL,tap_key TEXT NOT NULL,old_id TEXT NOT NULL,old_point TEXT NOT NULL,old_kind TEXT NOT NULL,old_job TEXT NOT NULL,amount TEXT NOT NULL,accept_amount TEXT NOT NULL,fee_limit TEXT NOT NULL,phase TEXT NOT NULL,before_ids TEXT NOT NULL,temporary_id TEXT,new_id TEXT,new_point TEXT,accept_state TEXT NOT NULL DEFAULT '',baseline TEXT,verified_min TEXT,operator_lock TEXT NOT NULL,recipient_lock TEXT NOT NULL,close_hash TEXT,retired INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_channel_migration ON channel_migrations((1)) WHERE phase NOT IN ('done','failed');
+    CREATE TABLE IF NOT EXISTS channel_migration_payments(id TEXT PRIMARY KEY,migration_id TEXT NOT NULL,amount TEXT NOT NULL,max_fee TEXT NOT NULL,expected_fee TEXT NOT NULL,route TEXT NOT NULL,hash TEXT,status TEXT NOT NULL,fee TEXT,created_at INTEGER NOT NULL);
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_migration_payment ON channel_migration_payments(migration_id) WHERE status IN ('submitting','pending','unknown');`)
+  for(const [column,definition]of [['donor_ids',"TEXT NOT NULL DEFAULT '[]'"],['reuse','INTEGER NOT NULL DEFAULT 0']] as const)if(!ledger.db.prepare('PRAGMA table_info(channel_migrations)').all().some(c=>c.name===column))ledger.db.exec(`ALTER TABLE channel_migrations ADD COLUMN ${column} ${definition}`)
+  ledger.db.exec(`CREATE TABLE IF NOT EXISTS channel_recycling(channel_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,public_key TEXT NOT NULL,funding_outpoint TEXT NOT NULL,operator_lock TEXT NOT NULL,recipient_lock TEXT NOT NULL,remote_balance TEXT NOT NULL,state TEXT NOT NULL,shutdown_hash TEXT,replacement_id TEXT,created_at INTEGER NOT NULL,confirmed_at INTEGER,error TEXT NOT NULL DEFAULT '');
+    CREATE UNIQUE INDEX IF NOT EXISTS one_active_recycling ON channel_recycling((1)) WHERE state<>'done';`)
   ledger.db.exec(`CREATE TABLE IF NOT EXISTS node_funding_jobs(id TEXT PRIMARY KEY,public_key TEXT NOT NULL,owner TEXT NOT NULL,tap_key TEXT NOT NULL,state TEXT NOT NULL,amount TEXT NOT NULL,tap_amount TEXT NOT NULL,before_ids TEXT NOT NULL,temporary_id TEXT,channel_id TEXT,accept_state TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,error TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS one_node_funding_open ON node_funding_jobs((1)) WHERE state IN ('opening','pending','unknown');
     CREATE TABLE IF NOT EXISTS node_funding_status(public_key TEXT PRIMARY KEY,owner TEXT NOT NULL,status TEXT NOT NULL,message TEXT NOT NULL,updated_at INTEGER NOT NULL);`)

@@ -54,7 +54,9 @@ client.getCellLiveNoCache = async value => {
 }
 client.getCell = async point => cells.find(cell => cell.outPoint.eq(ccc.OutPoint.from(point)))
 client.getFeeRate = async () => new URLSearchParams(location.search).get('fee')==='high'?10000n:1000n
+let discoveryCalls = 0
 const find = async function* (query: ccc.ClientIndexerSearchKeyLike) {
+  discoveryCalls++
   const mode = new URLSearchParams(location.search).get('load')
   if (mode === 'timeout') await new Promise(() => {})
   if (mode === 'empty') await new Promise(resolve => setTimeout(resolve, 500))
@@ -140,6 +142,7 @@ declare global {
       seed: (name: string, recipient?:TreasuryRecipient,plan?:Partial<FundingPlan>) => Promise<void>
       confirm: () => void
       deposit: (amount: string) => Promise<void>
+      discoveryCalls: () => number
       submissions: () => string[]
       failDeployment: () => void
       loseResponse: () => void
@@ -176,6 +179,7 @@ window.tapTreasuryTest = {
     cells.push(ccc.Cell.from({ outPoint: { txHash: `0x${'55'.repeat(32)}`, index: cells.length }, cellOutput: { lock, capacity: parseAmount(amount) }, outputData: '0x' }))
     persist()
   },
+  discoveryCalls: () => discoveryCalls,
   submissions: () => [...saved.submissions],
   failDeployment: () => { proxyValid = false },
   loseResponse: () => { loseNextResponse = true },

@@ -127,6 +127,9 @@ test('shared invoice payments are idempotent and cannot bypass another invoice r
 async function payoutFixture(t:Parameters<Parameters<typeof test>[1]>[0]){
   const f=await fixture(t),client=f.client,signer=new ccc.SignerCkbPrivateKey(client,`0x${'44'.repeat(32)}`),lock=(await signer.getRecommendedAddressObj()).script
   const funding=ccc.Cell.from({outPoint:{txHash:`0x${'55'.repeat(32)}`,index:0},cellOutput:{lock,capacity:ckb('10000')},outputData:'0x'})
+  // One real funding cell, rather than yielding the same mock outpoint once
+  // per address supported by the signer and inventing extra capacity.
+  signer.findCells=async function*(){yield funding}
   client.findCells=async function*(){yield funding};client.getCell=async()=>funding;client.getCellLiveNoCache=async()=>funding
   client.getFeeRate=async()=>1000n;client.getCellDeps=async(...infos)=>infos.flat().map(info=>ccc.CellDepInfo.from(info).cellDep)
   client.getTipHeader=async()=>({number:105n}) as ccc.ClientBlockHeader
@@ -166,6 +169,22 @@ test('personal withdrawal sends Fiber to Tap once and keeps the exact payout obl
   await f.withdrawals.once();assert.equal(f.broadcasts,1)
   assert.equal(f.ledger.db.prepare('SELECT raw FROM wallet_withdrawals').get()!.raw,saved.raw)
   f.commit();await f.withdrawals.once();assert.equal((await f.pay(quote)).status,'succeeded');assert.equal(f.sends,1)
+})
+test('insufficient operator payout capital is identified before an invoice or user payment is created',async t=>{
+  const f=await payoutFixture(t)
+  await assert.rejects(f.withdrawals.quote(f.address,f.key,f.address,String(ckb('14000')),String(ckb('1000'))),/tap needs at least 4000 more ckb in its on-chain payout wallet\. your node has not been charged\./)
+  const row=f.ledger.db.prepare('SELECT status,invoice,payment_id,error FROM wallet_withdrawals').get()!
+  assert.equal(row.status,'cancelled');assert.equal(row.invoice,null);assert.equal(row.payment_id,null)
+  assert.match(row.error as string,/on-chain payout wallet/)
+  assert.equal(f.sends,0);assert.equal(f.broadcasts,0);assert.equal(f.sendRequests.length,0)
+  assert.equal(f.ledger.db.prepare('SELECT count(*) AS n FROM wallet_transfers').get()?.n,0)
+})
+test('an active operator cash transfer reserves wallet inputs before another withdrawal quote can be prepared',async t=>{
+  const f=await payoutFixture(t)
+  f.ledger.db.prepare("INSERT INTO operator_capital_jobs(id,direction,amount,fee_limit,source_lock,target_lock,state,created_at,updated_at) VALUES('capital','funding-to-payout','1000','100','{}','{}','preparing',0,0)").run()
+  await assert.rejects(f.withdrawals.quote(f.address,f.key,f.address,String(ckb('100')),'0'),/balancing its payout funds/)
+  assert.equal(f.sends,0);assert.equal(f.broadcasts,0)
+  assert.equal(f.ledger.db.prepare('SELECT count(*) AS n FROM wallet_withdrawals').get()?.n,0)
 })
 
 test('5000 CKB personal withdrawal combines channel balances and pays on-chain only after Tap receives the full invoice',async t=>{

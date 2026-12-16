@@ -77,5 +77,11 @@ test('look-ahead forecasts grow with deposits, sum delivery intervals, and stop 
   assert.equal(forecast(s,7200),0n)
 })
 test('invalid or unbounded automatic-funding policy fails before a worker can run',()=>{
-  for(const env of [{TAP_LIQUIDITY_PEER_TARGET_CKB:'100'},{TAP_LIQUIDITY_CHANNEL_LIMIT:'0'},{TAP_LIQUIDITY_CHANNEL_FUNDING_CKB:'1'},{TAP_LIQUIDITY_ACCEPTANCE_CKB:'2000'},{TAP_LIQUIDITY_WALLET_RESERVE_CKB:'9000'},{TAP_REIMBURSEMENT_EXPOSURE_PERCENT:'100'},{TAP_LIQUIDITY_FUNDING_BUDGET_CKB:'1e10'}])assert.throws(()=>liquidityPolicy(env))
+  for(const env of [{TAP_LIQUIDITY_PREFUND_CHANNELS:'101'},{TAP_LIQUIDITY_PEER_TARGET_CKB:'100'},{TAP_LIQUIDITY_CHANNEL_LIMIT:'0'},{TAP_LIQUIDITY_CHANNEL_FUNDING_CKB:'1'},{TAP_LIQUIDITY_ACCEPTANCE_CKB:'2000'},{TAP_LIQUIDITY_WALLET_RESERVE_CKB:'9000'},{TAP_REIMBURSEMENT_EXPOSURE_PERCENT:'100'},{TAP_LIQUIDITY_FUNDING_BUDGET_CKB:'1e10'}])assert.throws(()=>liquidityPolicy(env))
+})
+test('configured operator cash management protects the same funding-wallet floor across channel and cash workers',()=>{
+  const p=liquidityPolicy({TAP_CAPITAL_FUNDING_KEY_FILE:'/private/funding.key',TAP_WITHDRAWAL_KEY_FILE:'/private/payout.key'})
+  assert.equal(p.walletReserve,ckb('20000'));assert.equal(p.walletLow,ckb('30000'))
+  const disabled=liquidityPolicy({TAP_CAPITAL_FUNDING_KEY_FILE:'/private/funding.key',TAP_WITHDRAWAL_KEY_FILE:'/private/payout.key',TAP_CAPITAL_ENABLED:'false'})
+  assert.equal(disabled.walletReserve,ckb('200'))
 })

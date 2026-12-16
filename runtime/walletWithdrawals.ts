@@ -3,6 +3,7 @@ import {ccc} from '@ckb-ccc/core'
 import type {WalletTransfers} from './walletTransfers.ts'
 import type {WalletPaymentIntent} from '../src/walletTransfer.ts'
 import {invoiceAllowsMPP} from './fiber.ts'
+import {capitalActive} from './capitalTables.ts'
 
 export class WalletWithdrawals {
   private running=false
@@ -31,7 +32,12 @@ export class WalletWithdrawals {
     const {db}=this.transfers.setup.ledger,expiresAt=Date.now()+300_000
     // The global partial index reserves this dedicated wallet before signing.
     // A second withdrawal cannot reuse its inputs, even in another process.
-    db.prepare("INSERT INTO wallet_withdrawals(id,owner,source,destination,amount,max_fee,expires,status,preimage,hash) VALUES(?,?,?,?,?,?,?,'preparing',?,?)").run(id,owner,source,address.toString(),amountText,maxFeeText,expiresAt,preimage,hash)
+    db.exec('BEGIN IMMEDIATE')
+    try{
+      if(capitalActive(db))throw new Error('tap is balancing its payout funds. please retry after confirmation. your node has not been charged.')
+      db.prepare("INSERT INTO wallet_withdrawals(id,owner,source,destination,amount,max_fee,expires,status,preimage,hash) VALUES(?,?,?,?,?,?,?,'preparing',?,?)").run(id,owner,source,address.toString(),amountText,maxFeeText,expiresAt,preimage,hash)
+      db.exec('COMMIT')
+    }catch(error){db.exec('ROLLBACK');throw error}
     let prepared=false
     try{
       const tx=ccc.Transaction.from({outputs:[output],outputsData:['0x']})
@@ -58,7 +64,10 @@ export class WalletWithdrawals {
       db.prepare('UPDATE wallet_payment_intents SET message=? WHERE nonce=?').run(message,quote.nonce)
       db.prepare('UPDATE wallet_withdrawals SET payment_id=? WHERE id=?').run(quote.nonce,id)
       return {...quote,message}
-    }catch(error){
+    }catch(cause){
+      const error=!prepared&&cause instanceof ccc.ErrorTransactionInsufficientCapacity
+        ?new Error(`tap needs at least ${ccc.fixedPointToString(cause.amount)} more ckb in its on-chain payout wallet. your node has not been charged.`,{cause})
+        :cause
       // Before invoice creation there is no possible incoming payment. After
       // ambiguous creation, retain the hash and reserved payout for recovery.
       db.prepare('UPDATE wallet_withdrawals SET status=?,error=? WHERE id=?').run(prepared?'ready':'cancelled',error instanceof Error?error.message:'withdrawal preparation failed',id)

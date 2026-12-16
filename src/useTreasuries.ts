@@ -12,6 +12,7 @@ import {ensureTreasurySetup} from './depositApi'
 import {submitSavedTreasury,TreasurySubmissionError} from './treasurySubmission'
 import type {SubmissionDiagnostic} from './treasurySubmission'
 import {useHeaderErrors} from './useHeaderErrors'
+import { treasuryDiscovery, treasuryDiscoveryInterval } from './treasuryDiscoveryCache'
 
 function errorMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : 'The treasury request failed. Please try again.'
@@ -22,6 +23,7 @@ function errorMessage(cause: unknown): string {
 
 export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) {
   const { signer, address: owner, client } = wallet
+  const [discovery] = useState(() => treasuryDiscovery(signer, owner))
   const latest = useRef(wallet)
   const creationCallback = useRef(onCreated)
   useLayoutEffect(() => { latest.current = wallet; creationCallback.current = onCreated })
@@ -32,18 +34,18 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   const setupPhase = useRef<'preparing' | 'signing' | 'submitting' | null>(null)
   const checking = useRef(false)
   const loadingRef = useRef(false)
-  const initialLoad = useRef(true)
+  const initialLoad = useRef(discovery.accounts === undefined)
   const records = useRef<PendingTreasury[]>([])
   const submissionErrorsRef=useRef<Record<string,SubmissionDiagnostic>>({})
   const [submissionErrors,setSubmissionErrors]=useState<Record<string,SubmissionDiagnostic>>({})
-  const [accounts, setAccounts] = useState<TreasuryAccount[]>([])
+  const [accounts, setAccounts] = useState<TreasuryAccount[]>(() => discovery.accounts ?? [])
   const [pending, setPending] = useState<PendingTreasury[]>([])
   const [statuses, setStatuses] = useState<Record<string, string>>({})
   const [review, setReview] = useState<TreasuryReview | null>(null)
   const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(client.addressPrefix === 'ckt')
-  const [loadError, setLoadError] = useState(false)
-  const [loadProblem,setLoadProblem]=useState('')
+  const [loading, setLoading] = useState(client.addressPrefix === 'ckt' && !discovery.attempted && discovery.accounts === undefined)
+  const [loadError, setLoadError] = useState(Boolean(discovery.problem) && discovery.accounts === undefined)
+  const [loadProblem,setLoadProblem]=useState(discovery.problem)
   useHeaderErrors([loadProblem],wallet.notify,owner??'')
   const [storageError, setStorageError] = useState(false)
   const [recovering, setRecovering] = useState(true)
@@ -52,17 +54,35 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
   const refresh = useCallback(async (quiet = false): Promise<TreasuryAccount[] | undefined> => {
     if (!signer || !owner || !current() || loadingRef.current) return
     loadingRef.current = true
-    const showLoading = !quiet || initialLoad.current
+    const showLoading = !quiet || (!discovery.attempted && discovery.accounts === undefined)
     if (showLoading) setLoading(true)
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
-      requiredEnforcedConfig()
-      const result = await Promise.race([
-        loadTreasuries(signer),
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(() => reject(new Error('Treasury request timed out after 20 seconds. Please try again.')), 20_000)
-        }),
-      ])
+      if (!discovery.request) {
+        discovery.request = Promise.resolve().then(async () => {
+          try {
+            requiredEnforcedConfig()
+            const result = await Promise.race([
+              loadTreasuries(signer),
+              new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error('Treasury request timed out after 20 seconds. Please try again.')), 20_000)
+              }),
+            ])
+            discovery.accounts = result
+            discovery.problem = ''
+            return result
+          } catch (cause) {
+            discovery.problem = errorMessage(cause)
+            throw cause
+          } finally {
+            clearTimeout(timeout)
+            discovery.attempted = true
+            discovery.checkedAt = Date.now()
+            discovery.request = undefined
+          }
+        })
+      }
+      const result = await discovery.request
       if (!current()) return
       if (initialLoad.current && !result.length) latest.current.notify('No treasuries found', 'info')
       initialLoad.current = false
@@ -76,11 +96,10 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
         setLoadProblem(errorMessage(cause))
       }
     } finally {
-      clearTimeout(timeout)
       loadingRef.current = false
       if (showLoading && current()) setLoading(false)
     }
-  }, [signer, owner, current])
+  }, [signer, owner, current, discovery])
 
   useEffect(() => {
     mounted.current = true
@@ -98,19 +117,30 @@ export function useTreasuries(wallet: Wallet, onCreated?: (id: string) => void) 
       } catch {
         setStorageError(true)
       }
-      void refresh(true)
+      // A shared lookup can finish between this mount's render and effect.
+      // Adopt that result instead of leaving its initial spinner running.
+      if (discovery.accounts !== undefined) {
+        setAccounts(discovery.accounts)
+        initialLoad.current = false
+      }
+      if (discovery.attempted) {
+        setLoading(false)
+        setLoadError(Boolean(discovery.problem) && discovery.accounts === undefined)
+        setLoadProblem(discovery.problem)
+      }
+      if (discovery.request || !discovery.attempted || Date.now() - discovery.checkedAt >= treasuryDiscoveryInterval) void refresh(true)
     }
     setRecovering(false)
     return () => { mounted.current = false; window.removeEventListener('storage', onStorage) }
-  }, [owner, signer, client, refresh])
+  }, [owner, signer, client, refresh, discovery])
 
   useEffect(() => {
     if (!owner || !signer || client.addressPrefix !== 'ckt') return
-    const update = () => { if (document.visibilityState === 'visible' && !lock.current) void refresh(true) }
-    const timer = window.setInterval(update, 30_000)
+    const update = () => { if (document.visibilityState === 'visible' && !lock.current && Date.now() - discovery.checkedAt >= treasuryDiscoveryInterval) void refresh(true) }
+    const timer = window.setInterval(update, treasuryDiscoveryInterval)
     window.addEventListener('focus', update)
     return () => { window.clearInterval(timer); window.removeEventListener('focus', update) }
-  }, [owner, signer, client, refresh])
+  }, [owner, signer, client, refresh, discovery])
 
   const checkPending = useCallback(async (quiet = false) => {
     if (!owner || !current() || checking.current || !records.current.length) return

@@ -69,6 +69,15 @@ test('operator permission and owner enrollment are required; a read grant alone 
     f.profile.allowWalletOperations=true;f.ledger.db.exec('DELETE FROM node_read_owners');await m.once(true);assert.equal(f.opens,0)
   }finally{f.ledger.close()}
 })
+test('a force-closed channel with unsettled TLCs holds new personal funding without changing its wallet balance',async()=>{
+  const f=fixture(),m=f.manager()
+  try{
+    f.remote.push({channel_id:hash,pubkey:self,state:{state_name:'Closed',state_flags:'UNCOOPERATIVE_LOCAL|WAITING_ONCHAIN_SETTLEMENT'},enabled:false,local_balance:'0x0',offered_tlc_balance:'0x0',pending_tlcs:[{}]})
+    await m.once(true);assert.equal(f.opens,0);assert.equal(m.status(owner,self).status,'waiting')
+    assert.match(m.status(owner,self).message,/forced settlement.*reconciliation/)
+    assert.equal(f.ledger.db.prepare('SELECT count(*) AS n FROM node_funding_jobs').get()?.n,0)
+  }finally{f.ledger.close()}
+})
 test('six-confirmation waiting, identity mismatches and channel limits cannot create funding jobs',async()=>{
   const f=fixture(),m=f.manager()
   try{

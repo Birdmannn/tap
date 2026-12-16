@@ -135,3 +135,32 @@ for (const width of [1440, 390]) {
     await expect.poll(async () => (await header.boundingBox())!.height).toBeCloseTo(full.height, 0)
   })
 }
+
+for (const width of [1440, 390]) {
+  test(`compact header stays expanded over every icon until the pointer leaves at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await openTreasury(page, 'Hover persistence')
+    await page.mouse.click(2, 300)
+    await page.addStyleTag({ content: '.wallet-body { min-height:1600px; }' })
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => window.scrollTo(0, 150))
+    const header = page.locator('.app-header')
+    const about = page.getByRole('button', { name: 'About Tap', exact: true })
+    await expect(header).toHaveClass(/app-header-compact/)
+    await header.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+    await about.hover()
+    await expect(about).toHaveAttribute('aria-expanded', 'true')
+    await header.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+    for (const name of ['Wallet', 'Home']) {
+      await page.getByRole('link', { name, exact: true }).hover()
+      await expect(about).toHaveAttribute('aria-expanded', 'true')
+    }
+    await page.getByRole('button', { name: 'Disconnect wallet', exact: true }).hover()
+    await expect(about).toHaveAttribute('aria-expanded', 'true')
+    await page.getByText('tap: treasury allowance protocol', { exact: true }).hover()
+    await expect(about).toHaveAttribute('aria-expanded', 'true')
+    await page.mouse.move(0, 0)
+    await expect(about).toHaveAttribute('aria-expanded', 'false')
+    await expect(header).toHaveClass(/app-header-compact/)
+  })
+}

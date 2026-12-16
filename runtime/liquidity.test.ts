@@ -18,6 +18,7 @@ function fixture(){
   client.findCellsOnChain=async function*(){yield cell}
   const channels:FiberChannel[]=[{pubkey:key,channel_id:hash,state:{state_name:'ChannelReady'},enabled:true,local_balance:ccc.numToHex(ckb('900')),offered_tlc_balance:'0x0',is_acceptor:false}]
   let opens=0,lost=false,connected=true,wallet=ckb('9000')
+  const fundingAmounts:bigint[]=[]
   const peerKeys=[key]
   const fiber=new FiberClient('http://127.0.0.1:8227',undefined,async(_url,options)=>{
     const {id,method,params}=JSON.parse(options!.body as string);let result:unknown
@@ -27,21 +28,53 @@ function fixture(){
     else if(method==='open_channel'){
       opens++
       assert.equal(ledger.db.prepare("SELECT state FROM liquidity_channel_jobs WHERE state='opening'").get()?.state,'opening','intent is durable before the side effect')
-      assert.equal(params[0].pubkey,key);assert.equal(BigInt(params[0].funding_amount),ckb('1000'));assert.equal(params[0].public,false)
+      assert.equal(params[0].pubkey,key);fundingAmounts.push(BigInt(params[0].funding_amount));assert.equal(params[0].public,false)
       const temporary=`0x${(100+opens).toString(16).padStart(64,'0')}`
-      channels.push({pubkey:key,channel_id:temporary,state:{state_name:'NegotiatingFunding'},enabled:true,local_balance:ccc.numToHex(ckb('900')),offered_tlc_balance:'0x0',is_acceptor:false})
+      channels.push({pubkey:key,channel_id:temporary,state:{state_name:'NegotiatingFunding'},enabled:true,local_balance:ccc.numToHex(BigInt(params[0].funding_amount)-ckb('100')),offered_tlc_balance:'0x0',is_acceptor:false})
       if(lost)throw new Error('Lost opening reply')
       result={temporary_channel_id:temporary}
     }else throw new Error('Unexpected RPC '+method)
     return new Response(JSON.stringify({jsonrpc:'2.0',id,result}))
   })
   const setup=new TreasurySetup(client,deployment,fiber,ledger),policy=liquidityPolicy({}),manager=new LiquidityManager(setup,policy)
+  policy.prefundChannels=0
   manager.walletBalance=async()=>wallet
   ledger.db.prepare('INSERT INTO treasury_setups VALUES(?,?,?)').run(treasury,owner,key)
   ledger.observe({treasury,owner,recipient:{mode:'node',publicKey:key},entitled:0n,released:0n,anchor:'a',blockHash:hash,chainTime:100n})
   ledger.db.prepare('INSERT INTO node_balance_checks VALUES(?,?,?)').run(key,owner,Date.now())
-  return{ledger,client,fiber,setup,policy,manager,channels,state,cell,treasury,peerKeys,get opens(){return opens},lose:()=>{lost=true},wallet:(value:bigint)=>{wallet=value},offline:()=>{connected=false}}
+  return{ledger,client,fiber,setup,policy,manager,channels,state,cell,treasury,peerKeys,fundingAmounts,get opens(){return opens},lose:()=>{lost=true},wallet:(value:bigint)=>{wallet=value},offline:()=>{connected=false}}
 }
+test('prefunding builds increasing capacities before demand, stops at the peer target and keeps the global spare slot',async()=>{
+  const f=fixture();f.policy.prefundChannels=12;f.policy.maxPeerChannels=3;f.policy.maxChannels=4
+  try{
+    await f.manager.once(true);assert.deepEqual(f.fundingAmounts,[ckb('2000')])
+    await f.manager.once(true);assert.equal(f.opens,1,'pending funding is observed rather than duplicated')
+    f.channels[1].state.state_name='ChannelReady';await f.manager.once(true)
+    assert.deepEqual(f.fundingAmounts,[ckb('2000'),ckb('3000')])
+    f.channels[2].state.state_name='ChannelReady';await f.manager.once(true)
+    assert.equal(f.opens,2);assert.equal(f.channels.length,3)
+    assert.equal(f.manager.nextFunding(key,f.channels),ckb('4000'))
+  }finally{f.ledger.close()}
+})
+test('prefunding cannot bypass operator cash or the pool allocation budget when existing liquidity is healthy',async()=>{
+  for(const limit of ['cash','budget']){
+    const f=fixture();f.policy.prefundChannels=12
+    try{
+      if(limit==='cash')f.wallet(ckb('2000'));else f.policy.fundingBudget=ckb('1000')
+      await f.manager.once(true);assert.equal(f.opens,0,limit)
+      assert.equal(f.ledger.db.prepare('SELECT count(*) AS n FROM liquidity_channel_jobs').get()?.n,0)
+    }finally{f.ledger.close()}
+  }
+})
+test('native forced settlements with unresolved TLCs stop new funding without disabling ready salary channels',async()=>{
+  const f=fixture();f.policy.prefundChannels=12
+  try{
+    f.channels.push({...f.channels[0],channel_id:`0x${'77'.repeat(32)}`,state:{state_name:'Closed',state_flags:'UNCOOPERATIVE_LOCAL|WAITING_ONCHAIN_SETTLEMENT'},pending_tlcs:[{}]})
+    await f.manager.once(true);assert.equal(f.opens,0)
+    assert.equal(channelSpendable(f.channels[0]),ckb('900'))
+    assert.match(JSON.parse(f.ledger.db.prepare('SELECT snapshot FROM liquidity_status').get()!.snapshot as string).message,/forced settlement.*reconciliation/)
+  }finally{f.ledger.close()}
+})
 test('low recipient capacity opens an additional channel, waits for readiness, and stops at its target',async()=>{
   const f=fixture()
   try{
@@ -55,6 +88,32 @@ test('low recipient capacity opens an additional channel, waits for readiness, a
     assert.equal(f.ledger.db.prepare('SELECT state FROM liquidity_channel_jobs').get()!.state,'ready')
     assert.equal(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM liquidity_goals').get()!.n,0)
     assert.equal(f.opens,1)
+  }finally{f.ledger.close()}
+})
+test('a canonically retired channel reserves its replacement slot through funding and readiness',async()=>{
+  const f=fixture();f.policy.maxPeerChannels=1;f.policy.fundingBudget=ckb('1000')
+  try{
+    f.channels[0].state={state_name:'Closed',state_flags:'COOPERATIVE'}
+    f.ledger.db.prepare("INSERT INTO liquidity_channel_jobs(id,public_key,state,amount,channel_id,before_ids,created_at) VALUES('old',?,'recycled',?,?,'[]',0)").run(key,String(ckb('1000')),hash)
+    f.ledger.db.prepare("INSERT INTO channel_recycling(channel_id,job_id,public_key,funding_outpoint,operator_lock,recipient_lock,remote_balance,state,created_at) VALUES(?,'old',?,'outpoint','{}','{}','0','settled',0)").run(hash,key)
+    await f.manager.once(true);assert.equal(f.opens,1,'confirmed retired capital is available for the replacement')
+    const row=f.ledger.db.prepare('SELECT state,replacement_id FROM channel_recycling').get()!
+    assert.equal(row.state,'replacing');assert.equal(typeof row.replacement_id,'string')
+    await f.manager.once(true);assert.equal(f.opens,1)
+    f.channels[1].state.state_name='ChannelReady';await f.manager.once(true)
+    assert.equal(f.ledger.db.prepare('SELECT state FROM channel_recycling').get()?.state,'done')
+    assert.equal(f.channels.filter(c=>c.state.state_name!=='Closed').length,1,'peer limit stays unchanged')
+  }finally{f.ledger.close()}
+})
+test('retiring a ready channel never retries its original funding acceptance',async()=>{
+  const f=fixture()
+  try{
+    await f.manager.once(true);f.channels[1].state.state_name='ChannelReady';await f.manager.once(true)
+    f.channels[1].state.state_name='ShuttingDown'
+    f.setup.acceptLocal=async()=>{throw new Error('Closed channel acceptance must not be requested')}
+    await f.manager.once(true)
+    assert.equal(f.opens,1)
+    assert.match(JSON.parse(f.ledger.db.prepare('SELECT snapshot FROM liquidity_status').get()!.snapshot as string).message,/funding|reconciliation|healthy/)
   }finally{f.ledger.close()}
 })
 test('a transient RPC timeout leaves funding untouched and replenishment resumes when connectivity returns',async()=>{

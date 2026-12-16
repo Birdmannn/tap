@@ -27,6 +27,18 @@ function node(result:{fee?:string;fail?:boolean}={}){
  }) as typeof fetch)
  return {fiber,calls}
 }
+test('submitted salary recovery updates native outcomes without chain access or dispatching reserved payments',async()=>{
+ const ledger=new PaymentLedger(':memory:'),f=node()
+ try{
+  ledger.db.prepare("INSERT INTO salary_deliveries(id,treasury,owner,public_key,amount,max_fee,hash,status,sponsored) VALUES('sent','t','a',?,'100','0',?,'pending',1)").run(publicKey,`0x${'1'.padStart(64,'0')}`)
+  ledger.db.prepare("INSERT INTO salary_deliveries(id,treasury,owner,public_key,amount,max_fee,status,sponsored) VALUES('not-sent','t','a',?,'100','0','reserved',1)").run(publicKey)
+  await ledger.recoverSubmittedSalary(f.fiber)
+  assert.deepEqual(f.calls,['get_payment'])
+  assert.equal(ledger.db.prepare("SELECT status FROM salary_deliveries WHERE id='sent'").get()?.status,'succeeded')
+  assert.equal(ledger.db.prepare("SELECT status FROM salary_deliveries WHERE id='not-sent'").get()?.status,'reserved')
+  await ledger.recoverSubmittedSalary(f.fiber);assert.deepEqual(f.calls,['get_payment'])
+ }finally{ledger.close()}
+})
 test('5 CKB per minute earns 5 then the remaining 4, without advancing the next interval',()=>{
  const state=funded()
  assert.equal(projectEarnings(state,159n).entitled,0n)

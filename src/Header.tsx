@@ -16,6 +16,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
   const headerRef = useRef<HTMLElement>(null)
   const [hiddenFeedback, setHiddenFeedback] = useState(-1)
   const [hovered, setHovered] = useState(false)
+  const pointerWithin = useRef(false)
   const hasFeedback = draft.confirmation || (Boolean(feedbackMessage(wallet)) && wallet.feedbackId !== hiddenFeedback)
   const setupOpen = (pathname === '/wallet/setup' || (isWalletPath(pathname) && draft.configId !== null)) && Boolean(wallet.address) && !draft.suspended
   const expanded = setupOpen || activeItem !== null || hasFeedback
@@ -201,7 +202,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
         preserveCompact = false
       }
       setCompact(nextCompact)
-      if (nextCompact !== wasCompact) setActiveItem(null)
+      if (nextCompact !== wasCompact && !pointerWithin.current) setActiveItem(null)
       wasCompact = nextCompact
     }
     const onNavigation = () => {
@@ -273,12 +274,14 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
     <header
       ref={headerRef}
       className={`app-header${expanded ? ' app-header-expanded' : ''}${compact ? ' app-header-compact' : ''}${wallet.address ? ' app-header-connected' : ''}${setupOpen ? ' app-header-setup' : ''}`}
-      onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true) }}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse') { pointerWithin.current = true; setHovered(true) }
+      }}
       onPointerLeave={event => {
-        if (event.pointerType === 'mouse') { setHovered(false); setActiveItem(null) }
+        if (event.pointerType === 'mouse') { pointerWithin.current = false; setHovered(false); setActiveItem(null) }
       }}
       onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setActiveItem(null)
+        if (!pointerWithin.current && !event.currentTarget.contains(event.relatedTarget)) setActiveItem(null)
       }}
       onKeyDown={event => {
         if (event.key === 'Escape') {
@@ -314,8 +317,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
               aria-label="Wallet"
               title="wallet"
               aria-current={isWalletPath(pathname) ? 'page' : undefined}
-              onPointerEnter={event => { if (event.pointerType === 'mouse') setActiveItem(null) }}
-              onFocus={() => setActiveItem(null)}
+              onFocus={() => { if (!pointerWithin.current) setActiveItem(null) }}
               onClick={event => followLink(event, '/wallet')}
             ><WalletIcon strokeWidth={2.5} aria-hidden="true" /></a>
             <a
@@ -324,8 +326,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
               aria-label="Home"
               title="home"
               aria-current={pathname === '/' ? 'page' : undefined}
-              onPointerEnter={event => { if (event.pointerType === 'mouse') setActiveItem(null) }}
-              onFocus={() => setActiveItem(null)}
+              onFocus={() => { if (!pointerWithin.current) setActiveItem(null) }}
               onClick={event => followLink(event, '/')}
             ><CircleQuestionMark strokeWidth={2.5} aria-hidden="true" /></a>
           </>}
@@ -336,11 +337,8 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
             title={wallet.address ? 'disconnect wallet' : 'connect wallet'}
             disabled={wallet.connecting || wallet.restoring}
             aria-busy={wallet.connecting}
-            onPointerEnter={event => {
-              if (event.pointerType === 'mouse') setActiveItem(null)
-            }}
             onFocus={event => {
-              if (event.currentTarget.matches(':focus-visible')) setActiveItem(null)
+              if (!pointerWithin.current && event.currentTarget.matches(':focus-visible')) setActiveItem(null)
             }}
             onClick={() => {
               setActiveItem(null)

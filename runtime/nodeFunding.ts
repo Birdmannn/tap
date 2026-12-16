@@ -101,6 +101,7 @@ export class PersonalNodeFunding {
           const own=await this.channels(node),remote=await this.channels(fiber)
           const pending=db.prepare("SELECT * FROM node_funding_jobs WHERE public_key=? AND state IN ('opening','pending','unknown')").get(profile.publicKey) as unknown as Job|undefined
           if(pending){if(pending.owner!==owner||pending.tap_key!==tapKey)throw new Error('Saved funding ownership changed.');await this.reconcile(pending,own,remote);continue}
+          if(remote.some(c=>nodePublicKey(c.pubkey)===profile.publicKey&&c.state.state_name==='Closed'&&c.state.state_flags?.includes('WAITING_ONCHAIN_SETTLEMENT')&&((c.pending_tlcs?.length??0)>0))){this.save(profile.publicKey,owner,'waiting','native forced settlement has unresolved payments. new channel funding waits for reconciliation.');continue}
           if(own.some(c=>active(c)&&c.state.state_name!=='ChannelReady')||remote.some(c=>active(c)&&c.state.state_name!=='ChannelReady')){this.save(profile.publicKey,owner,'waiting','waiting for an existing channel operation to finish.');continue}
           const wallet=await this.confirmedWallet(node)
           if(wallet.confirming){this.save(profile.publicKey,owner,'confirming','waiting for six confirmations on your on-chain funds.');continue}
@@ -110,7 +111,7 @@ export class PersonalNodeFunding {
             const completed=db.prepare("SELECT 1 FROM node_funding_jobs WHERE public_key=? AND owner=? AND state='ready'").get(profile.publicKey,owner)
             this.save(profile.publicKey,owner,completed?'ready':'waiting',completed?'channel funding completed. available channel funds are in your node balance; more funding waits for enough CKB above your on-chain reserve.':'waiting for enough confirmed CKB above your on-chain reserve and fee buffer.');continue
           }
-          if(own.filter(active).length>=this.policy.maxChannels||remote.filter(active).length>=this.policy.maxChannels||remote.filter(c=>active(c)&&nodePublicKey(c.pubkey)===profile.publicKey).length>=this.policy.maxPeerChannels){this.save(profile.publicKey,owner,'limited','channel limit reached. your deposit remains in your node’s on-chain wallet.');continue}
+          if(own.filter(active).length>=Math.max(1,this.policy.maxChannels-1)||remote.filter(active).length>=Math.max(1,this.policy.maxChannels-1)||remote.filter(c=>active(c)&&nodePublicKey(c.pubkey)===profile.publicKey).length>=this.policy.maxPeerChannels){this.save(profile.publicKey,owner,'limited','channel limit reached. your deposit remains in your node’s on-chain wallet.');continue}
           const failed=db.prepare("SELECT created_at FROM node_funding_jobs WHERE public_key=? AND state='failed' AND created_at>=? ORDER BY created_at DESC").all(profile.publicKey,Date.now()-3600_000)
           if(failed.length>=3||(failed[0]&&Date.now()-Number(failed[0].created_at)<300_000)){this.save(profile.publicKey,owner,'retrying','waiting for the channel funding retry cooldown.');continue}
           const amount=available<maximum?available:maximum
@@ -125,8 +126,8 @@ export class PersonalNodeFunding {
           const id=randomUUID();let acquired=false
           db.exec('BEGIN IMMEDIATE')
           try{
-            const busy=db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown') UNION ALL SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown') UNION ALL SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown') UNION ALL SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown') LIMIT 1").get()
-            const budget=db.prepare("SELECT tap_amount AS amount FROM node_funding_jobs WHERE state<>'failed' UNION ALL SELECT amount FROM liquidity_channel_jobs WHERE state NOT IN ('failed','reconciled')").all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
+            const busy=db.prepare("SELECT 1 FROM node_funding_jobs WHERE state IN ('opening','pending','unknown') UNION ALL SELECT 1 FROM liquidity_channel_jobs WHERE state IN ('opening','pending','unknown') UNION ALL SELECT 1 FROM recipient_channels WHERE state IN ('opening','channel-pending','unknown') UNION ALL SELECT 1 FROM rebalance_jobs WHERE state IN ('submitting','pending','unknown') UNION ALL SELECT 1 FROM channel_recycling WHERE state<>'done' UNION ALL SELECT 1 FROM channel_migrations WHERE phase NOT IN ('done','failed') UNION ALL SELECT 1 FROM operator_capital_jobs WHERE state NOT IN ('done','failed') LIMIT 1").get()
+            const budget=db.prepare("SELECT tap_amount AS amount FROM node_funding_jobs WHERE state<>'failed' UNION ALL SELECT amount FROM liquidity_channel_jobs WHERE state NOT IN ('failed','reconciled','recycled','migrated') UNION ALL SELECT amount FROM channel_migrations WHERE phase<>'failed' AND retired=0").all().reduce((sum,row)=>sum+BigInt(row.amount as string),0n)
             if(!busy&&this.approved(profile)===owner&&budget+tapAmount<=this.policy.fundingBudget){db.prepare("INSERT INTO node_funding_jobs(id,public_key,owner,tap_key,state,amount,tap_amount,before_ids,accept_state,created_at) VALUES(?,?,?,?,'opening',?,?,?,?,?)").run(id,profile.publicKey,owner,tapKey,String(amount),String(tapAmount),JSON.stringify(own.map(c=>c.channel_id)),auto>0n&&amount>=threshold?'automatic':'',Date.now());acquired=true}
             db.exec('COMMIT')
           }catch(error){db.exec('ROLLBACK');throw error}

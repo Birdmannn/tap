@@ -10,6 +10,7 @@ import {nodePublicKey} from '../src/treasuryRecipient.ts'
 import type {WalletPaymentInput,WalletPaymentIntent,WalletReceiveInvoice,WalletReceiveInfo,WalletTransfer} from '../src/walletTransfer.ts'
 import type {WalletIntake} from './walletIntake.ts'
 import type {PersonalNodeFunding} from './nodeFunding.ts'
+import {migrationSpendingBlocked} from './migrationGuards.ts'
 
 const maximum=(1n<<64n)-1n
 const money=(raw:string)=>{if(typeof raw!=='string'||!/^\d{1,20}$/.test(raw)||BigInt(raw)>maximum)throw new Error('Invalid CKB amount.');return BigInt(raw)}
@@ -58,6 +59,7 @@ export class WalletTransfers {
     return {available,treasuries:treasuries.map(row=>row.treasury as string)}
   }
   async quote(input:WalletPaymentInput,sharedWithdrawal=false,multipartWithdrawal=false){
+    if(migrationSpendingBlocked(this.setup.ledger.db,input.source))throw new Error('your node is moving its balance into a replacement channel. please wait for migration to finish.')
     const owner=await this.identity(input.owner),node=await this.node(input.source,owner,true),maxFee=money(input.maxFee)
     let destination=input.destination.trim(),amount:bigint,parsed: FiberInvoice|undefined
     if(input.kind==='invoice'){
@@ -104,6 +106,7 @@ export class WalletTransfers {
     db.exec('BEGIN IMMEDIATE')
     try{
       if(db.prepare('SELECT 1 FROM wallet_transfers WHERE id=?').get(nonce)){db.exec('COMMIT');return this.dispatch(db.prepare('SELECT * FROM wallet_transfers WHERE id=?').get(nonce) as unknown as Row)}
+      if(migrationSpendingBlocked(db,intent.source))throw new Error('your node is moving its balance into a replacement channel. your saved approval has not been sent.')
       // Serialize uncertain personal-node sends. Never let concurrent signed
       // requests reserve more than the observed node balance.
       const withdrawal=db.prepare("SELECT 1 FROM sqlite_master WHERE name='wallet_withdrawals'").get()?db.prepare('SELECT status,expires FROM wallet_withdrawals WHERE payment_id=?').get(nonce):undefined

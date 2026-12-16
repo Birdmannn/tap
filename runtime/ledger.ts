@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite'
-import type { FiberClient, FiberPayment } from './fiber.ts'
+import {ccc} from '@ckb-ccc/core'
+import type { FiberClient, FiberPayment,FiberChannel,FiberRouterHop } from './fiber.ts'
 import { nodePublicKey } from '../src/treasuryRecipient.ts'
 import type { TreasuryRecipient } from '../src/treasuryRecipient.ts'
 import type { VerifiedEarnings } from './earnings.ts'
 import {salaryCapacity} from './salaryCapacity.ts'
+import {migrationSpendingBlocked,salaryChannels} from './migrationGuards.ts'
 
 interface PaymentRow { hash: string; treasury: string; owner: string; invoice: string; amount: string; max_fee: string; fee: string | null; status: string }
 export interface VerifiedRelease { id: string; treasury: string; owner: string; amount: bigint; recipient?: TreasuryRecipient }
@@ -21,6 +23,7 @@ export class PaymentLedger {
     this.db.exec('CREATE TABLE IF NOT EXISTS transaction_attempts(hash TEXT PRIMARY KEY,attempted_at INTEGER NOT NULL)')
     this.db.exec(`CREATE TABLE IF NOT EXISTS salary_deliveries(id TEXT PRIMARY KEY, treasury TEXT NOT NULL, owner TEXT NOT NULL, public_key TEXT NOT NULL, amount TEXT NOT NULL, max_fee TEXT NOT NULL, hash TEXT UNIQUE, fee TEXT, status TEXT NOT NULL);`)
     this.db.exec('CREATE TABLE IF NOT EXISTS release_recipients(receipt TEXT PRIMARY KEY, public_key TEXT NOT NULL)')
+    this.db.exec('CREATE TABLE IF NOT EXISTS salary_routes(id TEXT PRIMARY KEY,channel_id TEXT NOT NULL,outpoint TEXT NOT NULL,router TEXT)')
     if (!this.db.prepare('PRAGMA table_info(salary_deliveries)').all().some(column=>column.name==='sponsored')) this.db.exec('ALTER TABLE salary_deliveries ADD COLUMN sponsored INTEGER NOT NULL DEFAULT 0')
     if (!this.db.prepare('PRAGMA table_info(salary_deliveries)').all().some(column=>column.name==='updated_at')) this.db.exec('ALTER TABLE salary_deliveries ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0')
     this.db.exec(`CREATE TABLE IF NOT EXISTS earning_accounts(treasury TEXT PRIMARY KEY,owner TEXT NOT NULL,entitled TEXT NOT NULL,public_key TEXT NOT NULL,anchor TEXT NOT NULL,block_hash TEXT NOT NULL,chain_time TEXT NOT NULL,verified_at INTEGER NOT NULL,frozen INTEGER NOT NULL DEFAULT 0);`)
@@ -187,11 +190,20 @@ export class PaymentLedger {
       return this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(receipt)!
     })
   }
-  reserveEarnedSalary(treasury:string,owner:string,maximumAmount?:bigint,paymentUnit=1n) {
+  reserveEarnedSalary(treasury:string,owner:string,maximumAmount?:bigint,paymentUnit=1n,routing?:{channel:FiberChannel;channels:FiberChannel[]}) {
     return this.atomic(()=>{
       this.fresh(treasury,owner)
       const account=this.db.prepare('SELECT * FROM earning_accounts WHERE treasury=? AND owner=?').get(treasury,owner)
       if(!account?.public_key)throw new Error('A verified personal-node recipient is required.')
+      if(migrationSpendingBlocked(this.db,account.public_key as string)&&!routing)throw new Error('channel migration needs a reserved direct salary route.')
+      if(routing){
+        const option=salaryChannels(this.db,routing.channels,account.public_key as string).find(c=>c.channel.channel_id===routing.channel.channel_id)
+        if(!option||!/^0x[0-9a-f]{72}$/i.test(option.channel.channel_outpoint??''))throw new Error('Refresh the verified salary channel before spending.')
+        // A pinned direct hop has no forwarding fee. Its exact principal may
+        // use the final whole installment; advance exposure keeps its own cap.
+        const allowed=option.available
+        if(maximumAmount===undefined||maximumAmount>allowed)maximumAmount=allowed
+      }
       const base=`earned:${treasury}:${account.entitled}`
       const jobs=this.db.prepare("SELECT * FROM salary_deliveries WHERE id=? OR id LIKE ? ORDER BY rowid").all(base,`${base}:retry:%`)
       const prior=jobs.at(-1)
@@ -215,18 +227,44 @@ export class PaymentLedger {
       if(amount<=0n)throw new Error('No earned salary is available.')
       this.allowAdvance(treasury,owner,amount+maxFee)
       this.db.prepare("INSERT INTO salary_deliveries(id,treasury,owner,public_key,amount,max_fee,hash,fee,status,sponsored) VALUES(?,?,?,?,?,?,NULL,NULL,'reserved',1)").run(id,treasury,owner,account.public_key,String(amount),String(maxFee))
+      if(routing)this.db.prepare('INSERT INTO salary_routes(id,channel_id,outpoint) VALUES(?,?,?)').run(id,routing.channel.channel_id,routing.channel.channel_outpoint!)
       return this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(id)!
     })
+  }
+  async recoverSubmittedSalary(fiber:FiberClient){
+    // Only inspect existing submissions. This loop must never acquire a fresh
+    // reservation or send funds while chain verification is unavailable.
+    for(const row of this.db.prepare("SELECT id FROM salary_deliveries WHERE status IN ('submitting','pending','unknown')").all())await this.dispatchSalary(fiber,row.id as string)
   }
   async dispatchSalary(fiber: FiberClient, id: string) {
     const waiting=this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(id)
     if(waiting?.status==='reserved')try{this.fresh(waiting.treasury as string,waiting.owner as string)}catch{return waiting}
+    const pinned=this.db.prepare('SELECT * FROM salary_routes WHERE id=?').get(id)
+    if(waiting?.status==='reserved'&&pinned&&!pinned.router){
+      // Planning is read-only. A timeout here leaves an unsent reservation,
+      // rather than inventing an uncertain financial submission.
+      try{
+        const {channels}=await fiber.call<{channels:FiberChannel[]}>('list_channels',{})
+        const candidates=salaryChannels(this.db,channels,waiting.public_key as string).filter(c=>c.available>=BigInt(waiting.amount as string)&&/^0x[0-9a-f]{72}$/i.test(c.channel.channel_outpoint??''))
+        candidates.sort((a,b)=>a.channel.channel_id===pinned.channel_id?-1:b.channel.channel_id===pinned.channel_id?1:0)
+        let planned=false
+        for(const option of candidates.slice(0,12))try{
+          const channel=option.channel,built=await fiber.call<{router_hops:FiberRouterHop[]}>('build_router',{amount:ccc.numToHex(BigInt(waiting.amount as string)),hops_info:[{pubkey:waiting.public_key,channel_outpoint:channel.channel_outpoint}]})
+          const route=built.router_hops
+          if(!Array.isArray(route)||route.length!==1||route[0].channel_outpoint!==channel.channel_outpoint||nodePublicKey(route[0].target)!==waiting.public_key||BigInt(route[0].amount_received)!==BigInt(waiting.amount as string)||!/^0x[0-9a-f]+$/i.test(route[0].incoming_tlc_expiry)||BigInt(route[0].incoming_tlc_expiry)<=0n||BigInt(route[0].incoming_tlc_expiry)>7n*86400_000n)throw new Error('Invalid direct salary route.')
+          this.db.prepare("UPDATE salary_routes SET router=?,channel_id=?,outpoint=? WHERE id=? AND router IS NULL AND EXISTS(SELECT 1 FROM salary_deliveries WHERE id=? AND status='reserved')").run(JSON.stringify(route),channel.channel_id,channel.channel_outpoint!,id,id)
+          planned=true;break
+        }catch(error){if(!(error instanceof Error)||!/RPC rejected build_router \(-32000\)/.test(error.message))throw error}
+        if(!planned)return waiting
+      }catch{return waiting}
+    }
     const acquired = this.db.prepare("UPDATE salary_deliveries SET status='submitting' WHERE id=? AND status='reserved'").run(id).changes
     const job = this.db.prepare('SELECT * FROM salary_deliveries WHERE id=?').get(id)
     if (!job) throw new Error('No automatic salary reservation.')
     if (['succeeded','failed'].includes(job.status as string)) return job
     try {
-      const result = acquired ? await fiber.keysend(job.public_key as string, id, BigInt(job.amount as string), BigInt(job.max_fee as string)) : job.hash ? await fiber.get(job.hash as string) : await fiber.findKeysend(id)
+      const route=pinned?this.db.prepare('SELECT router FROM salary_routes WHERE id=?').get(id)?.router:undefined
+      const result = acquired ? route?await fiber.call<FiberPayment>('send_payment_with_router',{router:JSON.parse(route as string),keysend:true,custom_records:{'0x7461':ccc.hexFrom(new TextEncoder().encode(id))}}):await fiber.keysend(job.public_key as string, id, BigInt(job.amount as string), BigInt(job.max_fee as string)) : job.hash ? await fiber.get(job.hash as string) : await fiber.findKeysend(id)
       if (!result || !/^0x[0-9a-f]{64}$/i.test(result.payment_hash) || (job.hash && result.payment_hash !== job.hash) || !/^0x[0-9a-f]+$/i.test(result.fee) || BigInt(result.fee) > BigInt(job.max_fee as string)) throw new Error('Uncertain automatic salary outcome.')
       const status = ['Success','Succeeded'].includes(result.status) ? 'succeeded' : result.status === 'Failed' ? 'failed' : ['Created','Inflight','InFlight'].includes(result.status) ? 'pending' : 'unknown'
       if (status === 'unknown' || (status === 'failed' && BigInt(result.fee) !== 0n)) throw new Error('Uncertain automatic salary fee/status.')
