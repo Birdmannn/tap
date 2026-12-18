@@ -40,6 +40,7 @@ async function prepare() {
   if (!await exists('.tap-runtime/fee.key')) await writeFile('.tap-runtime/fee.key', `0x${secret()}`, { flag: 'wx', mode: 0o600 })
 }
 const action = process.argv[2] ?? 'prepare'
+if(['prepare','start'].includes(action)&&await exists(resolve('.tap-runtime/migrated-to-aws.json')))throw new Error('This node was migrated to AWS. Do not start the stale local channel database; use the deployed node. See DEPLOYMENT.md.')
 await prepare()
 if (action === 'start') {
   if((await readFile(`${root}/config.yml`,'utf8')).includes('rpc_url: "http://127.0.0.1:8249"')){

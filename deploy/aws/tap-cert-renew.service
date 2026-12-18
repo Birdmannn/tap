@@ -1,0 +1,6 @@
+[Unit]
+Description=Renew Tap HTTPS certificates
+
+[Service]
+Type=oneshot
+ExecStart=/opt/certbot/bin/certbot renew --quiet --deploy-hook "/usr/bin/systemctl reload nginx"

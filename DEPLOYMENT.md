@@ -1,4 +1,27 @@
-# Tap deployment plan
+# Tap testnet deployment
+
+## Live deployment
+
+Tap is live at **https://app.thetaprotocol.xyz**, with the API at
+**https://api.thetaprotocol.xyz**, on CKB testnet. Both existing Fiber nodes and the
+payment ledger were migrated to the AWS host on 18 December 2026. The original
+funding address and node public keys were preserved. All 12 channel IDs, balances
+and latest commitment hashes on each node matched the stopped snapshot before
+payouts resumed. The nodes reconnected successfully, ledger integrity and all 40
+table counts passed, and the contract deployment was verified against testnet.
+
+The API, salary worker, CKB transport and both nodes run as systemd services. No
+local node or local API/worker is required for the hosted app. The local node
+directories are frozen historical copies; the development launchers now refuse
+to restart them when `.tap-runtime/migrated-to-aws.json` exists. Restoring those
+copies after the hosted nodes advance can invalidate channel commitments.
+
+HTTPS is active for both hostnames, with automated renewal. The first certificate
+expires on 18 March 2027. Public SPA routes, browser rendering on desktop/mobile,
+the browser-to-API request, accepted/rejected CORS origins, private RPC listeners
+and service health were checked. User-signed JoyID wallet/payment flows on the
+new origin still need a user browser test. Sign in with the same JoyID wallet to
+access the existing treasuries; browser login sessions do not move across origins.
 
 AWS is suitable for hosting Tap. The first deployment should be a testnet staging environment. The current enforced treasury contract is testnet-only, and `src/enforcedTreasury.ts` rejects a mainnet client. Mainnet needs a separately deployed and reviewed contract, updated network configuration, watchtower/backup operations, and a complete live salary/reimbursement verification.
 
@@ -75,10 +98,59 @@ Back up the Fiber data directory, password, channel database and SQLite ledger t
 
 ## Current launch boundary
 
-The current repo can be staged on testnet after adding the Linux Fiber service, systemd units, EBS backup/restore, TLS/DNS, and a production environment file. It should not be presented as a mainnet financial service yet: the repository itself records that the contract is testnet-only, independent review is outstanding, and the complete funded salary/reimbursement round trip still needs verification.
+The testnet deployment includes the Linux Fiber services, systemd units, snapshot scheduling, TLS/DNS and a production environment file. It should not be presented as a mainnet financial service: the contract is testnet-only, independent review and a tested backup restore remain outstanding, and the complete funded salary/reimbursement round trip needs separate verification.
 
-The selected deployment account is the authenticated `default` profile in `eu-north-1`. Its current IAM user cannot inspect or provision EC2, Route 53 or billing, so an account administrator must grant deployment permissions or provide a separate deployer role. The first deployment target is testnet staging with `app.thetaprotocol.xyz` and `api.thetaprotocol.xyz`. If CloudFront is used, its ACM certificate must be created in `us-east-1`, even though the EC2 resources remain in `eu-north-1`.
+The selected deployment account is `235178188696`, accessed through the `tap-root` profile. STS reports an assumed `AccountFullAccessRole` session rather than a literal root principal. The deployment uses `eu-north-1`; EC2 reads in `us-east-1` were explicitly denied by an Organizations policy. The first deployment target is testnet staging with `app.thetaprotocol.xyz` and `api.thetaprotocol.xyz`. If CloudFront is used, its ACM certificate must be created in `us-east-1`, even though the EC2 resources remain in `eu-north-1`.
 
 The deployer needs permission to create and inspect EC2/VPC/security-group/EBS resources, attach an SSM instance profile, allocate an Elastic IP, create or update the required S3/CloudFront/ACM resources, and manage the two DNS records. `iam:PassRole` should be limited to the dedicated SSM instance role. Billing/Cost Explorer permission is optional for deployment but required to verify AWS credits. Do not grant the application runtime IAM permissions or put AWS credentials on the EC2 host.
 
-The first IAM bootstrap can be done in the AWS console: create `TapEc2SsmRole` trusted by `ec2.amazonaws.com`, attach `AmazonSSMManagedEC2InstanceCore`, and grant the `mugiwara` deployer `iam:PassRole` only on `arn:aws:iam::235178188696:role/TapEc2SsmRole`. This lets the host register with Systems Manager without opening SSH or storing an AWS access key on the host.
+The deployed host uses the existing `EC2-SSM-Role` instance profile and is online in Systems Manager. Its source-download policy permits `s3:GetObject` only on the deployment artifact. No administrator credentials are installed on the host.
+
+## Provisioned staging host (18 December 2026)
+
+- EC2 instance: `i-04e7dc09f1011c720`, Amazon Linux 2023, `eu-north-1`.
+- Instance type: `t3.small` (2 vCPU, 2 GiB); AWS rejected `t3.medium` because the account requires a free-tier eligible type. CPU credits are set to `standard`.
+- Elastic IP: `51.21.14.251`.
+- Persistent root volume: 100 GiB encrypted gp3, retained on termination.
+- Security group: `sg-02343ad7e3d69e09b`; only TCP 80, 443 and Fiber P2P 8228 have public ingress. IMDSv2 is required; SSH and RPC have no ingress rules.
+- Node `v22.24.0` installed with its published SHA-256 checked; `npm ci` and `npm run build` passed on the host.
+- Official Linux x86_64 portable Fiber `v0.10.1` installed at `/opt/tap/bin/fnn`; archive SHA-256: `a60206ba5f7056ba939cb889c9468f9892f9279c4e735ff3cdd555a692586bd7`.
+- Application source: `/opt/tap/app`. Private, encrypted S3 source artifact: `s3://tap-testnet-deploy-235178188696-eun1/tap-source-staging-v2.tar.gz`. Environment files, keys, local node state and payment ledger are excluded.
+
+The production frontend has been built with `https://api.thetaprotocol.xyz` and the existing verified funding address. Systemd definitions for the API, worker, both Fiber nodes and CKB RPC transport are installed and enabled. The transport is running and has successfully read the testnet chain tip. Nginx serves the compiled frontend and reverse-proxies the API over HTTPS; Certbot 5.12.1 handles certificate renewal. See [deploy/aws/README.md](deploy/aws/README.md) for the deployment scripts and service definitions.
+
+The encrypted state transfer was authenticated and imported before node startup. Fiber units require `state-imported`; the API and worker require `migration.complete`, which was created only after the identity, channel, balance and contract checks passed. All four processes were observed running with zero restarts after activation. The ledger retained both registered treasuries and the existing payment history.
+
+Daily encrypted EBS snapshots are configured through DLM policy `policy-0dab19afba2cce566`, targeting the `TapBackup=testnet-staging` volume tag, with seven snapshots retained. The new DLM role trust is restricted to this account and policy ARN. These are disk snapshots, not a tested application restore. The separate stopped migration checkpoint `snap-0b3adeeb3dd256e8c` completed successfully. Keep it as a historical recovery checkpoint; never restart an old channel snapshot after the current node has advanced.
+
+Existing treasury policies refer to the current operator funding identity. Preserve that identity, Fiber channel database and Tap ledger during every future migration; copying only keys or starting two live copies can lose or fork channel state. Pause writes and processes for a consistent snapshot, retain a protected backup, transfer encrypted state, and start only one copy. The recipient test node now runs on the same VPS with its original identity; its RPC/P2P listeners remain loopback-only on 8237/8238. The operator-approved recipient adapter uses that private connection.
+
+DNS uses `dns1.registrar-servers.com` and `dns2.registrar-servers.com`. Both `app.thetaprotocol.xyz` and `api.thetaprotocol.xyz` now resolve to `51.21.14.251`, independently checked after the records were added at the registrar. The apex domain remains under its existing registrar configuration.
+
+## Operating the deployed services
+
+Connect through SSM, without opening SSH:
+
+```sh
+aws ssm start-session --profile tap-root --region eu-north-1 --target i-04e7dc09f1011c720
+```
+
+On the VPS:
+
+```sh
+sudo systemctl status tap-api tap-worker tap-fiber@tap-testnet tap-fiber@recipient-testnet tap-ckb-rpc
+sudo journalctl -u tap-api -u tap-worker --since '-10 minutes'
+sudo systemctl list-timers tap-cert-renew.timer
+```
+
+Application source is `/opt/tap/app`, compiled static files are `/var/www/tap`,
+durable state is `/var/lib/tap/runtime` and `/var/lib/tap/nodes`, and the protected
+runtime environment is `/var/lib/tap/runtime/runtime.env`. `.tap-runtime` and
+`.fiber` in the application directory are links to the durable locations. Never
+replace those directories with a source release or use the source artifact as a
+channel-state restore. The frontend has no runtime secrets.
+
+Local operational metadata, including both public keys and funding addresses,
+is in the ignored `.tap-runtime/aws-hosted-node-details.json`. Private keys and
+passwords are not included in that metadata file. Never paste runtime secrets
+into SSM commands or their logged output.

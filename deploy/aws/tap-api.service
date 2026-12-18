@@ -1,0 +1,25 @@
+[Unit]
+Description=Tap testnet wallet API
+Requires=tap-fiber@tap-testnet.service
+After=tap-fiber@tap-testnet.service tap-fiber@recipient-testnet.service
+ConditionPathExists=/var/lib/tap/runtime/migration.complete
+
+[Service]
+Type=simple
+User=tap
+Group=tap
+WorkingDirectory=/opt/tap/app
+Environment=NODE_ENV=production
+ExecStart=/opt/node-v22.24.0/bin/node --env-file=/var/lib/tap/runtime/runtime.env --import tsx runtime/depositApi.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tap/runtime
+
+[Install]
+WantedBy=multi-user.target

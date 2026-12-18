@@ -72,6 +72,7 @@ async function status(){
 }
 const action=process.argv[2]??'status'
 if(!['prepare','start','status','stop'].includes(action))throw new Error('Use prepare, start, status, or stop.')
+if(['prepare','start'].includes(action)&&await exists(resolve(project,'.tap-runtime/migrated-to-aws.json')))throw new Error('This recipient node was migrated to AWS. Do not start the stale local channel database; use the deployed node. See DEPLOYMENT.md.')
 if(action==='prepare'){await prepare();console.log(`Prepared recipient node in ${root}.`)}
 else if(action==='start'){
   await prepare()

@@ -1,0 +1,27 @@
+[Unit]
+Description=Tap testnet Fiber node (%i)
+Requires=tap-ckb-rpc.service
+After=network-online.target tap-ckb-rpc.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/tap/runtime/state-imported
+
+[Service]
+Type=simple
+User=tap
+Group=tap
+WorkingDirectory=/opt/tap/app
+ExecStart=/opt/node-v22.24.0/bin/node /opt/tap/app/deploy/aws/start-fiber.mjs %i
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=180
+UMask=0077
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tap/nodes/%i
+
+[Install]
+WantedBy=multi-user.target
