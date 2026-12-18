@@ -357,10 +357,10 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
               <a href="https://github.com/Birdmannn/tap" target="_blank" rel="noopener noreferrer">github</a>
             </div>
           </div>
-          {hasFeedback && <WalletFeedback wallet={wallet} paused={hovered} />}
+          <WalletFeedback wallet={wallet} paused={hovered} />
         </div>
       </div>
-      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? draft.configView === 'send' ? 'Send earned salary' : draft.configView === 'receive' ? 'Treasury Fiber receive' : 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
+      <div ref={setupRef} id="header-setup-slot" className="header-setup-surface" role="region" aria-label={draft.configId !== null ? draft.configView === 'history' ? 'Treasury deposit history' : draft.configView === 'send' ? 'Send earned salary' : draft.configView === 'receive' ? 'Treasury Fiber receive' : 'Treasury configuration' : 'Treasury setup'} aria-hidden={!setupOpen} inert={!setupOpen} />
     </header>
   </div>
 }

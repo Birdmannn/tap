@@ -54,15 +54,23 @@ function snapshotActivity(setup:TreasurySetup,owner:string,snapshot:ActivitySnap
     const projected=projectEarnings(state,now<state.flow.lastEvent?state.flow.lastEvent:now).projected
     const clock=reserveClock(projected)
     const summary=setup.ledger.deliverySummary(treasury,owner,state.flow.released)
+    // Shared-wallet salary arrives as verified ledger credit, not a payment
+    // from Tap's node to itself. External spending remains the only delivery
+    // eligible for reimbursement; this total is for display alone.
+    let siphoned=summary.principal
+    if(state.plan.recipient?.mode!=='node'){
+      const account=setup.ledger.db.prepare("SELECT entitled,frozen FROM earning_accounts WHERE treasury=? AND owner=? AND public_key=''").get(treasury,owner)
+      if(account&&!account.frozen&&BigInt(account.entitled as string)>siphoned)siphoned=BigInt(account.entitled as string)
+    }
     const totalDeposited=state.flow.balance+state.flow.credit+state.flow.released
-    if(summary.principal>totalDeposited)throw new Error('Payout history exceeds treasury deposits; reconcile activity.')
-    const remaining=totalDeposited-summary.principal
+    if(siphoned>totalDeposited)throw new Error('Salary history exceeds treasury deposits; reconcile activity.')
+    const remaining=totalDeposited-siphoned
     const available=projected.flow.balance<remaining?projected.flow.balance:remaining
     const active=Boolean(clock&&now>=clock.through&&available>0n)
     activities.push({treasury,owner,stateRef:`${cell.outPoint.txHash}:${cell.outPoint.index}`,updatedAt,chainUpdatedAt:snapshot.observedAt,active,phase:projected.flow.funded?'salary':active?'fallback':'waiting',
       payment:String(active?(clock!.normal?paymentForBalance(projected.plan,available):fallbackPaymentForBalance(projected.plan,available)):0n),
       interval:Number(clock?.interval??BigInt(state.plan.interval)),totalDeposited:String(totalDeposited),remaining:String(remaining),
-      remainingSalary:String(available),totalSiphoned:String(summary.principal),rewards:'0'})
+      remainingSalary:String(available),totalSiphoned:String(siphoned),rewards:'0'})
   }
   return activities
 }

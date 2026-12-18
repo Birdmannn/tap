@@ -40,10 +40,15 @@ function NumericInput({ integer = false, onValueChange, ...props }: Omit<InputHT
 }
 
 function curveData(deposit: string, payment: string, minimum: string, mode: SavingsPolicy['mode'], curve: SavingsPolicy['curve']) {
+  if (!deposit || !payment || !minimum) return { error: 'Enter your deposit minimum, starting payment and minimum payment to see the curve.' }
   try {
-    const reference = parseAmount(deposit)
-    const start = parseAmount(payment)
-    const floor = parseAmount(minimum)
+    const amount = (value: string, label: string) => {
+      try { return parseAmount(value) }
+      catch (cause) { throw new Error(`${label}: ${cause instanceof Error ? cause.message : 'Enter a valid CKB amount.'}`) }
+    }
+    const reference = amount(deposit, 'Initial deposit minimum')
+    const start = amount(payment, 'Starting payment')
+    const floor = amount(minimum, 'Minimum payment')
     const plan: FundingPlan = { name: 'Curve', initialDeposit: reference.toString(), payment: start.toString(), interval: 1, startMode: 'cap', startAt: 0, savings: { mode, curve, minimum: floor.toString() }, destroyAt: null }
     const points = Array.from({ length: 61 }, (_, i) => {
       const balance = reference - (reference - floor) * BigInt(i) / 60n
@@ -51,15 +56,15 @@ function curveData(deposit: string, payment: string, minimum: string, mode: Savi
       return `${20 + i * 6},${124 - Number(amount) / Number(start) * 96}`
     }).join(' ')
     return { points, floorY: 124 - Number(floor) / Number(start) * 96, half: formatAmount(paymentForBalance(plan, reference / 2n)) }
-  } catch { return null }
+  } catch (cause) { return { error: cause instanceof Error ? cause.message : 'Check the amounts used for this curve.' } }
 }
 
 function CurvePreview({ deposit, payment, minimum, mode, curve }: { deposit: string; payment: string; minimum: string; mode: SavingsPolicy['mode']; curve: SavingsPolicy['curve'] }) {
   const data = curveData(deposit, payment, minimum, mode, curve)
-  if (!data) return <p className="flow-preview-empty">Enter your deposit minimum, starting payment and minimum payment to see the curve.</p>
+  if ('error' in data) return <p className="flow-preview-empty" role="status">{data.error}</p>
   return <figure className="flow-curve-preview" aria-label="Payment curve preview">
     <div className="flow-curve-heading"><span>{curve === 'linear' ? 'a steady slope.' : 'a softer landing.'}</span><span>{mode}</span></div>
-    <svg viewBox="0 0 400 156" role="img" aria-label={`${curve} payment curve, flattening at the minimum payment`}>
+    <svg width="400" height="156" viewBox="0 0 400 156" role="img" aria-label={`${curve} payment curve, flattening at the minimum payment`}>
       <line x1="20" y1="124" x2="380" y2="124" className="flow-chart-axis" />
       <line x1="20" y1={data.floorY} x2="380" y2={data.floorY} className="flow-chart-floor" />
       <polyline points={data.points} className="flow-chart-curve" />

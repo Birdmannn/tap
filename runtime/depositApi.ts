@@ -83,7 +83,7 @@ async function main() {
   const handler=depositHandler(fiber,deposits,process.env.TAP_ORIGIN || 'http://127.0.0.1:5173')
   const server=createServer((req,res)=>{
     if(wallet&&/^\/v1\/wallet\/(receive|invoices\/|transfers\/)/.test(req.url??''))void wallet(req,res)
-    else if(setups && (/^\/v1\/treasuries\/0x[0-9a-f]{64}\/setup/.test(req.url??'') || /^\/v1\/(wallet\/(balance|setups|treasuries)|node-balance\/)/.test(req.url??'')))void setups(req,res)
+    else if(setups && (/^\/v1\/treasuries\/0x[0-9a-f]{64}\/(setup|history)/.test(req.url??'') || /^\/v1\/(wallet\/(balance|setups|treasuries)|node-balance\/)/.test(req.url??'')))void setups(req,res)
     else if(payments && /^\/v1\/(payments\/|treasuries\/0x[0-9a-f]{64}\/balance)/.test(req.url??''))void payments(req,res)
     else void handler(req,res)
   })

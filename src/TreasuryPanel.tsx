@@ -13,6 +13,7 @@ import type {WalletRuntime} from './useWalletRuntime'
 import { requiredEnforcedConfig } from './enforcedConfig'
 import NodeBalanceButton from './NodeBalanceButton'
 import {useHeaderErrors} from './useHeaderErrors'
+import {useReviewWalletFunding} from './useReviewWalletFunding'
 
 function cadence(seconds: number) {
   const named = Object.entries(intervals).find(([, value]) => value === seconds)
@@ -42,7 +43,13 @@ function PlanFacts({ plan }: { plan: TreasuryPlan }) {
   </>
 }
 
-function Review({ review, busy, onApprove, onBack }: { review: TreasuryReview; busy: boolean; onApprove: () => void; onBack: () => void }) {
+function Review({ wallet, review, busy, onApprove, onBack }: { wallet:Wallet; review: TreasuryReview; busy: boolean; onApprove: () => void; onBack: () => void }) {
+  const {funding,checking,error,canApprove}=useReviewWalletFunding(wallet,review)
+  const insufficient=Boolean(funding&&!funding.sufficient)
+  const approvalHelp=insufficient?`Your wallet needs ${formatAmount(funding!.required-funding!.balance)} more CKB to cover this transaction.`
+    :error?'Wallet balance could not be checked. Tap will retry.'
+    :funding&&!funding.inputsLive?'Your wallet funding changed. Return to the form to refresh this transaction.'
+    :checking?'Checking your wallet can cover this transaction…':'Approve this transaction on CKB in JoyID.'
   return <section className="treasury-review" aria-labelledby="treasury-review-title">
     <h3 id="treasury-review-title">{review.action === 'create' ? 'Check your treasury setup.' : 'Return your test CKB.'}</h3>
     {review.action === 'create' && <TreasuryReviewGrid plan={review.plan} />}
@@ -52,13 +59,15 @@ function Review({ review, busy, onApprove, onBack }: { review: TreasuryReview; b
         <div><dt>CKB held for setup</dt><dd>{formatAmount(review.storage)} CKB</dd></div>
       </> : <div><dt>Returning to JoyID, after the fee</dt><dd>{formatAmount(review.returning - review.fee)} CKB</dd></div>}
       <div><dt>Network fee</dt><dd>{formatAmount(review.fee)} CKB</dd></div>
+      <div><dt>Connected wallet</dt><dd className="review-wallet-address">{wallet.address??'not connected'}</dd></div>
+      <div><dt>Wallet balance</dt><dd className="review-wallet-balance" data-insufficient={insufficient} title="Available on-chain CKB, excluding token and data cells.">{funding?`${formatAmount(funding.balance)} CKB`:error?'unavailable':'checking…'}</dd></div>
     </dl>
     <p>{review.action === 'create' ? 'This transaction records your plan on CKB testnet. After confirmation, you can share its address to receive your contract payment.' : 'Your treasury identity and plan stay in place. The test CKB in this treasury returns to your JoyID wallet.'}</p>
     <p className="treasury-review-note">{review.enforced ? 'This is an irreversible testnet salary commitment. The reserve cannot be withdrawn or destroyed. Only earned allowances may be released to the Tap-operated Fiber spending wallet below; Tap holds those released funds for payments.' : 'Salary limits and automatic payments are not active. This setup remains under your control.'}</p>
     {review.enforced && <p className="wallet-address">{review.enforced.beneficiary}</p>}
     <div className="treasury-actions flow-form-actions">
       <div><button type="button" className="header-mark header-icon form-action-icon flow-back-icon" aria-label="Back" title="back" aria-describedby="review-back-help" disabled={busy} onClick={onBack}><ArrowLeft strokeWidth={2.5} aria-hidden="true" /></button><p className="flow-help" id="review-back-help">Return to the form and keep your changes.</p></div>
-      <div><button type="button" className="header-mark header-icon form-action-icon" aria-label={busy ? 'Waiting for JoyID…' : 'Approve in JoyID'} title={busy ? 'waiting for joyid…' : 'approve in joyid'} aria-describedby="review-save-help" disabled={busy} onClick={onApprove}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Save strokeWidth={2.5} aria-hidden="true" />}</button><p className="flow-help" id="review-save-help">Approve creation on CKB in JoyID.</p></div>
+      <div><button type="button" className="header-mark header-icon form-action-icon" aria-label={busy ? 'Waiting for JoyID…' : 'Approve in JoyID'} title={busy ? 'waiting for joyid…' : 'approve in joyid'} aria-describedby="review-save-help" disabled={busy||!canApprove} onClick={()=>{if(canApprove)onApprove()}}>{busy ? <LoaderCircle className="wallet-spinner" strokeWidth={2.5} aria-hidden="true" /> : <Save strokeWidth={2.5} aria-hidden="true" />}</button><p className="flow-help" id="review-save-help">{approvalHelp}</p></div>
     </div>
   </section>
 }
@@ -92,13 +101,13 @@ export function TreasuryContent({ wallet, treasury, mode, onNavigate, runtime }:
         {mode === 'wallet' && treasury.accounts.length > 0 && <button className="primary" disabled={treasury.busy || treasury.storageError || creationPending} onClick={() => onNavigate('/wallet/setup')}><Plus size={17} aria-hidden="true" />New treasury</button>}
       </div>}
     </div>
-    {!reviewing && <div className="treasury-stage-note">
+    {mode === 'wallet' && <div className="treasury-stage-note">
       <strong>{available ? 'Testnet salary commitment' : 'Treasury creation is available on testnet.'}</strong>
       <p>Future salary stays under the CKB contract. Only earned allowances may move to the Tap-operated Fiber wallet. This version supports testnet CKB and never-destroy plans. Payments require funded Fiber channels.</p>
     </div>}
     {mode === 'setup' && (editing || treasury.review) && available && <TreasurySetupForm
       busy={treasury.busy} blocked={treasury.storageError || Boolean(enforcementError)}
-      review={treasury.review ? <Review review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={backToForm} /> : null}
+      review={treasury.review ? <Review wallet={wallet} review={treasury.review} busy={treasury.busy} onApprove={treasury.approve} onBack={backToForm} /> : null}
       onPrepare={plan => { transition.capture(); void treasury.prepare(plan) }} onCancel={() => onNavigate('/wallet')}
       onError={message => wallet.notify(message, 'error')}
     />}

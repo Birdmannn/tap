@@ -50,6 +50,7 @@ export function revokeNodeRead(token:string){return request<{revoked:boolean}>('
 
 export function walletSetups(owner:string,signal?:AbortSignal){return request<{setups:TreasurySetupStatus[]}>(`/v1/wallet/setups?owner=${encodeURIComponent(owner)}`,signal)}
 export function walletTreasuries(owner:string,signal?:AbortSignal){return request<{activities:import('./treasuryActivity').TreasuryActivity[];warning?:string}>(`/v1/wallet/treasuries?owner=${encodeURIComponent(owner)}`,signal)}
+export function treasuryHistory(treasury:string,owner:string,cursor?:string,signal?:AbortSignal){return request<import('./treasuryHistory').TreasuryDepositHistory>(`/v1/treasuries/${treasury}/history?owner=${encodeURIComponent(owner)}${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,signal)}
 export function walletReceiveInfo(owner:string,source:string,token?:string,signal?:AbortSignal){return request<import('./walletTransfer').WalletReceiveInfo>(`/v1/wallet/receive?owner=${encodeURIComponent(owner)}&source=${encodeURIComponent(source)}`,signal,undefined,token)}
 export function walletReceiveInvoice(owner:string,source:string,id:string,amount:string,token?:string){return request<import('./walletTransfer').WalletReceiveInvoice>('/v1/wallet/receive',undefined,{owner,source,id,amount},token)}
 export function walletInvoiceStatus(id:string,signal?:AbortSignal){return request<import('./walletTransfer').WalletReceiveInvoice>(`/v1/wallet/invoices/${id}`,signal)}

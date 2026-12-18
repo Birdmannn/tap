@@ -5,7 +5,7 @@ import type {WalletRuntime} from './useWalletRuntime'
 import {treasurySetupError} from './treasurySetupStatus'
 import type {Wallet} from './wallet'
 
-export default function WalletPage({ runtime, treasury, notify, setupOpen = false, configId, onConfig, onReceive, receiveOpen = false, onCreate, canCreate, onSend, canSend,onWalletReceive }: { runtime?:WalletRuntime; treasury: TreasuryManager; notify:Wallet['notify']; setupOpen?: boolean; configId: string | null; onConfig: (id: string) => void; onReceive?: (id: string) => void; receiveOpen?: boolean; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onWalletReceive?:()=>void }) {
+export default function WalletPage({ runtime, treasury, notify, setupOpen = false, configId, onConfig, onReceive, receiveOpen = false, onHistory, historyOpen = false, onCreate, canCreate, onSend, canSend,onWalletReceive }: { runtime?:WalletRuntime; treasury: TreasuryManager; notify:Wallet['notify']; setupOpen?: boolean; configId: string | null; onConfig: (id: string) => void; onReceive?: (id: string) => void; receiveOpen?: boolean; onHistory?:(id:string)=>void;historyOpen?:boolean; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onWalletReceive?:()=>void }) {
   const addresses = treasury.accounts.map(account => ({ id: account.id, plan: account.plan, address: account.address, preview: false, activity:runtime?.activities[account.state.cellOutput.type!.hash()] }))
   const gated = network === 'testnet' && addresses.length === 0 && treasury.pending.length === 0
   const gateState = treasury.loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
@@ -21,7 +21,7 @@ export default function WalletPage({ runtime, treasury, notify, setupOpen = fals
           <h2 className="wallet-treasury-name">{account.plan.name}</h2>
           <p role="status">setting up · {treasurySetupError(state)?'waiting to reconnect':state?.message||'confirming treasury and preparing your recipient'}</p>
         </li>
-        return <WalletTreasury key={account.id} notify={notify} treasury={account} configOpen={!receiveOpen && configId === account.id} onConfig={onConfig} onReceive={onReceive} receiveOpen={receiveOpen && configId === account.id} />
+        return <WalletTreasury key={account.id} notify={notify} treasury={account} configOpen={!receiveOpen && !historyOpen && configId === account.id} onConfig={onConfig} onHistory={onHistory} historyOpen={historyOpen && configId===account.id} onReceive={onReceive} receiveOpen={receiveOpen && configId === account.id} />
       })}
     </ul>
     </div>

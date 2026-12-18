@@ -19,14 +19,15 @@ export default function WalletFeedback({ wallet, paused = false }: { wallet: Wal
     const timer = window.setTimeout(dismissFeedback, remaining > 0 ? remaining : 500)
     return () => window.clearTimeout(timer)
   }, [confirmation, connecting, message, feedbackId, dismissFeedback, paused])
-  if (!message) return null
   const tone = confirmation ? ' wallet-feedback-confirmation' : wallet.error ? ' wallet-feedback-error' : wallet.notice ? ` wallet-feedback-${wallet.noticeTone}` : ''
-  return <div className={`wallet-feedback app-toast${tone}`} role={!confirmation && wallet.error ? 'alert' : 'status'}>
-    {!confirmation && wallet.connecting && <LoaderCircle className="wallet-spinner" size={18} aria-hidden="true" />}
-    <span>{message}</span>
-    {confirmation && <div className="wallet-feedback-actions">
-      <button type="button" onClick={draft.resume}>back to editing</button>
-      <button type="button" onClick={draft.quit}>quit</button>
+  return <div className={`wallet-feedback-slot${message ? ' wallet-feedback-slot-visible' : ''}`} aria-hidden={!message}>
+    {message && <div className={`wallet-feedback app-toast${tone}`} role={!confirmation && wallet.error ? 'alert' : 'status'}>
+      {!confirmation && wallet.connecting && <LoaderCircle className="wallet-spinner" size={18} aria-hidden="true" />}
+      <span>{message}</span>
+      {confirmation && <div className="wallet-feedback-actions">
+        <button type="button" onClick={draft.resume}>back to editing</button>
+        <button type="button" onClick={draft.quit}>quit</button>
+      </div>}
     </div>}
   </div>
 }

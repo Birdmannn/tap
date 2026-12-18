@@ -7,10 +7,10 @@ import type {TreasurySetup} from './treasurySetup.ts'
 import {walletTreasuryActivity,TreasuryActivityReader,activityChainTime} from './treasuryActivity.ts'
 
 const ckb=ccc.fixedPointFrom,owner=`0x${'11'.repeat(32)}` as ccc.Hex,hash=`0x${'22'.repeat(32)}` as ccc.Hex
-function fixture(){
+function fixture(shared=false){
   const ledger=new PaymentLedger(':memory:')
   const deployment={network:'testnet' as const,codeHash:hash,outPoint:{txHash:hash,index:0}}
-  const state=initialReserve({name:'Live',initialDeposit:String(ckb('10000')),payment:String(ckb('10')),interval:60,startMode:'cap',startAt:0,savings:null,wait:{seconds:2592000,rate:'100'},destroyAt:null,recipient:{mode:'tap'}},owner,hash,ckb('515'))
+  const state=initialReserve({name:'Live',initialDeposit:String(ckb('10000')),payment:String(ckb('10')),interval:60,startMode:'cap',startAt:0,savings:null,wait:{seconds:2592000,rate:'100'},destroyAt:null,recipient:shared?{mode:'tap'}:{mode:'node',publicKey:'0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'}},owner,hash,ckb('515'))
   Object.assign(state.flow,{balance:ckb('100000'),firstDeposit:900n,funded:1000n,activated:1000n,settled:1000n,lastEvent:1000n})
   let now=1120n
   const cell=()=>ccc.Cell.from({outPoint:{txHash:hash,index:0},cellOutput:{...reserveScripts(deployment,owner,hash),capacity:reserveCapacity(state)},outputData:encodeReserve(state)})
@@ -20,8 +20,43 @@ function fixture(){
   const client={getTipHeader:async()=>({timestamp:now*1000n,number:100n,parentHash:hash}),getHeaderByHash:async()=>({timestamp:now*1000n,number:100n,parentHash:hash}),findCellsOnChain:async function*(){yield cell()}} as unknown as ccc.Client
   const setup={client,deployment,ledger} as TreasurySetup
   const payout=(status:string,amount:string,id:number)=>ledger.db.prepare('INSERT INTO salary_deliveries(id,treasury,owner,public_key,amount,max_fee,hash,fee,status,sponsored,succeeded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(String(id),treasury,owner,'',String(ckb(amount)),'0',`0x${String(id).padStart(64,'0')}`,'0',status,1,Date.now())
-  return {ledger,state,setup,payout,now:(value:bigint)=>{now=value}}
+  return {ledger,state,setup,treasury,payout,now:(value:bigint)=>{now=value}}
 }
+test('shared-wallet activity counts verified salary credits before spending without creating reimbursable payouts',async()=>{
+  const f=fixture(true)
+  try{
+    const observe=(entitled:string)=>f.ledger.observe({treasury:f.treasury,owner,recipient:{mode:'tap'},entitled:ckb(entitled),released:0n,anchor:'confirmed',blockHash:hash,chainTime:1120n})
+    assert.equal((await walletTreasuryActivity(f.setup,owner))[0].totalSiphoned,'0','unverified projections do not become credited salary')
+    observe('20')
+    const [credited]=await walletTreasuryActivity(f.setup,owner)
+    assert.equal(credited.totalSiphoned,String(ckb('20')))
+    assert.equal(credited.remaining,String(ckb('99980')))
+    assert.equal(credited.remainingSalary,String(ckb('99980')))
+    assert.equal(credited.active,true)
+    assert.equal(f.ledger.balance(f.treasury,owner),ckb('20'))
+    assert.equal(f.ledger.deliverySummary(f.treasury,owner).unreimbursed,0n)
+    f.payout('succeeded','10',1)
+    const [spent]=await walletTreasuryActivity(f.setup,owner)
+    assert.equal(spent.totalSiphoned,String(ckb('20')),'spending credited salary must not count it twice')
+    assert.equal(f.ledger.balance(f.treasury,owner),ckb('10'))
+    assert.equal(f.ledger.deliverySummary(f.treasury,owner).unreimbursed,ckb('10'),'only the successful external payment is reimbursable')
+    f.now(11200n);observe('100000')
+    const [depleted]=await walletTreasuryActivity(f.setup,owner)
+    assert.equal(depleted.totalSiphoned,String(ckb('100000')))
+    assert.equal(depleted.remaining,'0');assert.equal(depleted.remainingSalary,'0');assert.equal(depleted.active,false)
+  }finally{f.ledger.close()}
+})
+test('shared-wallet activity rejects mismatched or frozen earning proofs',async()=>{
+  const f=fixture(true)
+  try{
+    f.ledger.observe({treasury:f.treasury,owner:`0x${'33'.repeat(32)}`,recipient:{mode:'tap'},entitled:ckb('20'),released:0n,anchor:'confirmed',blockHash:hash,chainTime:1120n})
+    assert.equal((await walletTreasuryActivity(f.setup,owner))[0].totalSiphoned,'0')
+    f.ledger.db.prepare('UPDATE earning_accounts SET owner=?,frozen=1').run(owner)
+    assert.equal((await walletTreasuryActivity(f.setup,owner))[0].totalSiphoned,'0')
+    f.ledger.db.prepare('UPDATE earning_accounts SET frozen=0,entitled=?').run(String(ckb('100001')))
+    await assert.rejects(walletTreasuryActivity(f.setup,owner),/exceeds treasury deposits/)
+  }finally{f.ledger.close()}
+})
 test('activity combines live deposits, projected salary, and only successful payouts',async()=>{
   const f=fixture()
   try{

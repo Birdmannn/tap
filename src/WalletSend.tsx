@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowLeft,Check,LoaderCircle,RotateCcw} from 'lucide-react'
+import {ArrowLeft,Check,LoaderCircle,Plus,RotateCcw} from 'lucide-react'
 import {ccc} from '@ckb-ccc/core'
 import {JoyIdA} from '@ckb-ccc/joy-id/advanced'
 import {buildJoyIDURL,DappRequestType,openPopup} from '@joyid/common'
@@ -66,6 +66,13 @@ export default function WalletSend({wallet,source,onClose}:{wallet:Wallet;source
     try{const saved=JSON.parse(sessionStorage.getItem(savedKey)??'null');if(!saved){if(quiet){if(alive.current)setRecovery(false);return}throw new Error('Saved payment is unavailable.')}await submit(saved.quote,saved.signature,quiet);if(alive.current)setPollProblem('')}catch(error){if(alive.current){const message=error instanceof Error?error.message:'Payment status is unavailable.';if(quiet)setPollProblem(message);else reportProblem(message)}}
     finally{lock.current=false;if(alive.current)setBusy(false)}
   }
+  function startNewPayment(){
+    if(lock.current||busy)return
+    // Keep the saved record for recovery on reopen. This only lets the user
+    // prepare another distinct payment in the current panel.
+    setPollProblem('')
+    setRecovery(false)
+  }
   const latestCheck=useRef(check)
   useLayoutEffect(()=>{latestCheck.current=check})
   useEffect(()=>{
@@ -92,6 +99,10 @@ export default function WalletSend({wallet,source,onClose}:{wallet:Wallet;source
         <div>
           <button type="button" className="header-mark header-icon form-action-icon" aria-label="check saved payment" title="check saved payment" disabled={busy} onClick={()=>void check()}>{busy?<LoaderCircle className="wallet-spinner" strokeWidth={2.5}/>:<RotateCcw strokeWidth={2.5}/>}</button>
           <p className="flow-help">check saved payment</p>
+        </div>
+        <div>
+          <button type="button" className="header-mark header-icon form-action-icon flow-review-icon" aria-label="new payment" title="new payment" disabled={busy} onClick={startNewPayment}><Plus strokeWidth={2.5}/></button>
+          <p className="flow-help">start a new payment</p>
         </div>
       </div>:<form onSubmit={event=>{event.preventDefault();void prepare()}}>
         <div className="flow-field"><label htmlFor="wallet-send-kind">Send with</label><p className="flow-help" id="wallet-send-kind-help">Paste a text invoice, enter a node public key for keysend, or withdraw to a CKB address.</p><TapSelect id="wallet-send-kind" aria-describedby="wallet-send-kind-help" value={kind} onChange={value=>{setKind(value as WalletPaymentKind);setDestination('')}} disabled={busy} options={[{value:'invoice',label:'Fiber invoice'},{value:'keysend',label:'Fiber keysend'},{value:'onchain',label:'On-chain CKB'}]}/></div>

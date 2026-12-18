@@ -1,8 +1,33 @@
 import { test, expect } from '@playwright/test'
-import {approveTreasury,confirmTreasury} from './helpers/treasury'
+import {approveTreasury,confirmTreasury,fillTreasury} from './helpers/treasury'
 
 const publicKey = '0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 for (const width of [1440,390]) {
+  test(`no-node creation completes without balance approval and shows shared salary credits at ${width}px`,async({page})=>{
+    await page.setViewportSize({width,height:900})
+    await page.route('https://fonts.googleapis.com/**',route=>route.abort())
+    await page.context().route('https://testnet.joyid.dev/**',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>JoyID fixture</title>'}))
+    await page.goto('/e2e/fixtures/treasury.html?page=%2Fwallet%2Fsetup',{waitUntil:'domcontentloaded'})
+    await fillTreasury(page,'Shared salary')
+    await expect(page.getByRole('radio',{name:"I don't have a node",exact:true})).toBeChecked()
+    await page.getByRole('button',{name:'Review setup',exact:true}).click()
+    await expect(page.locator('.review-detail-value').filter({hasText:'Tap wallet'})).toHaveCount(1)
+    await approveTreasury(page);await confirmTreasury(page,'Shared salary')
+    const balance=page.getByRole('region',{name:'Total spendable balance'})
+    await expect(balance).toContainText('Tap wallet')
+    await expect(balance.locator('.wallet-spendable-value > span').first()).toHaveText('0')
+    await expect(balance.getByRole('button',{name:/connect.*node.*balance/i})).toHaveCount(0)
+    await page.evaluate(()=>{
+      window.tapTreasuryTest.sharedBalance('2000000000')
+      window.tapTreasuryTest.activity({active:true,phase:'salary',payment:'1000000000',interval:60,totalDeposited:'100000000000',remaining:'98000000000',remainingSalary:'98000000000',totalSiphoned:'2000000000'})
+    })
+    await expect(balance.locator('.wallet-spendable-value > span').first()).toHaveText('20')
+    const grid=page.getByRole('listitem',{name:'Treasury Shared salary',exact:true})
+    await expect(grid.locator('.treasury-tap-mark-active')).toHaveCount(1)
+    await expect(grid.locator('.treasury-siphoned-icon .treasury-metric-value')).toHaveText('20CKB')
+    await expect(balance.getByRole('button',{name:'send',exact:true})).toHaveAttribute('aria-disabled','false')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  })
   test(`recipient options survive review, back, save, reload and configuration at ${width}px`,async({page})=>{
     await page.setViewportSize({width,height:900})
       await page.route('https://fonts.googleapis.com/**',route=>route.abort())

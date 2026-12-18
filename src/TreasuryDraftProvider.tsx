@@ -9,7 +9,7 @@ export default function TreasuryDraftProvider({ children, onNavigate = navigate 
   const [suspended, setSuspended] = useState(false)
   const [revision, setRevision] = useState(0)
   const [configId, setConfigId] = useState<string | null>(null)
-  const [configView, setConfigView] = useState<'settings' | 'receive' | 'send'>('settings')
+  const [configView, setConfigView] = useState<'settings' | 'receive' | 'send' | 'history'>('settings')
   const destination = useRef<AppPath>('/wallet')
   const suspend = useRef<(() => void) | null>(null)
   const reset = useCallback(() => { setDirty(false); setSuspended(false); setConfigId(null); setRevision(value => value + 1) }, [])

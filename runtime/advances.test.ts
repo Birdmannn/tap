@@ -12,12 +12,34 @@ import { initialReserve,transitionReserve,encodeReserve,reserveScripts,reserveCa
 import { parseAmount } from '../src/treasury.ts'
 import type { FundingPlan } from '../src/treasury.ts'
 import {salaryCapacity} from './salaryCapacity.ts'
+import {SalaryAdvances} from './advanceService.ts'
 
 const ckb=parseAmount, publicKey='0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
 const owner=`0x${'11'.repeat(32)}` as ccc.Hex, hash=`0x${'22'.repeat(32)}` as ccc.Hex
 const plan:FundingPlan={name:'Five per minute',initialDeposit:String(ckb('9')),payment:String(ckb('5')),interval:60,startMode:'cap',startAt:0,savings:null,wait:{seconds:60,rate:'100'},destroyAt:null}
 function funded(){const s=initialReserve(plan,owner,hash,ckb('1000'));const cell=ccc.Cell.from({outPoint:{txHash:hash,index:0},cellOutput:{capacity:ckb('9'),lock:{codeHash:hash,hashType:'data1',args:'0x'}},outputData:'0x'});cell.cellOutput.capacity=ckb('9');return transitionReserve(s,{kind:'deposit',cell,confirmedAt:100n},100n)}
 const proof=(entitled:bigint,released=0n,recipient:VerifiedEarnings['recipient']={mode:'tap'}):VerifiedEarnings=>({treasury:'t',owner:'a',entitled,released,recipient,anchor:'anchor',blockHash:hash,chainTime:160n})
+test('overlapping balance and salary refreshes share one verification per treasury, and failed reads can retry',async()=>{
+ const ledger=new PaymentLedger(':memory:'),client=new ccc.ClientPublicTestnet({url:'http://127.0.0.1:1',fallbacks:[]})
+ let scans=0,release!:()=>void
+ const hold=new Promise<void>(resolve=>{release=resolve})
+ client.findCellsOnChain=async function*(){scans++;await hold;yield* [] as ccc.Cell[];throw new Error('RPC timed out')}
+ const advances=new SalaryAdvances(client,{network:'testnet',codeHash:hash,outPoint:{txHash:hash,index:0}},new FiberClient('http://127.0.0.1:1'),ledger)
+ try{
+  for(const treasury of [hash,owner]){
+   ledger.db.prepare('INSERT INTO registered VALUES(?)').run(treasury)
+   ledger.observe({...proof(ckb('5')),treasury})
+  }
+  const pending=Promise.allSettled([advances.refresh(hash),advances.balance(hash,'a'),advances.refresh(hash),advances.refresh(owner)])
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(scans,2,'same-treasury requests join while another treasury remains independent')
+  release()
+  assert((await pending).every(result=>result.status==='rejected'))
+  assert.equal(ledger.balance(hash,'a'),0n,'a failed proof still freezes spending')
+  await assert.rejects(advances.refresh(hash),/timed out/)
+  assert.equal(scans,3,'completed failures must not remain cached')
+ }finally{ledger.close()}
+})
 function node(result:{fee?:string;fail?:boolean}={}){
  const calls:string[]=[];let i=0
  const fiber=new FiberClient('http://127.0.0.1:8227',undefined,(async(_url,request)=>{
@@ -53,6 +75,39 @@ test('before the funding minimum is met, only confirmed fallback credit is advan
  assert.equal(projectEarnings(state,10000n).entitled,0n)
  state.flow.credit=1n
  assert.equal(projectEarnings(state,10000n).entitled,1n)
+})
+test('a new shared-wallet user earns confirmed fallback, then switches to the selected savings curve after a sufficient top-up',()=>{
+ for(const mode of ['capped','dynamic'] as const)for(const curve of ['linear','steep'] as const){
+  const ledger=new PaymentLedger(':memory:')
+  try{
+   const policy:FundingPlan={...plan,initialDeposit:String(ckb('1000')),payment:String(ckb('10')),wait:{seconds:60,rate:'100'},savings:{mode,curve,minimum:String(ckb('1'))},recipient:{mode:'tap'}}
+   const deposit=(amount:bigint,at:bigint)=>({kind:'deposit' as const,cell:ccc.Cell.from({outPoint:{txHash:hash,index:0},cellOutput:{capacity:amount,lock:{codeHash:hash,hashType:'data1',args:'0x'}},outputData:'0x'}),confirmedAt:at})
+   const observe=(state:ReturnType<typeof initialReserve>,now:bigint)=>{
+    ledger.observe({treasury:hash,owner,recipient:{mode:'tap'},entitled:projectEarnings(state,now).entitled,released:0n,anchor:'confirmed',blockHash:hash,chainTime:now})
+    return ledger.balance(hash,owner)
+   }
+   const initial=initialReserve(policy,owner,hash,ckb('1000'))
+   const waiting=transitionReserve(initial,deposit(ckb('800'),100n),100n)
+   assert.equal(observe(waiting,220n),0n,'uncommitted fallback must not become spendable from a timer alone')
+   assert.throws(()=>transitionReserve(waiting,{kind:'accrue',steps:1},219n),/due/)
+   const fallback=transitionReserve(waiting,{kind:'accrue',steps:1},220n)
+   assert.equal(observe(fallback,220n),ckb('0.000008'))
+   assert.equal(fallback.flow.funded,0n)
+   const insufficient=transitionReserve(fallback,deposit(ckb('200'),250n),250n)
+   assert.equal(insufficient.flow.funded,0n,'lifetime deposits reaching 1000 is insufficient after fallback reduced the reserve')
+   const topUp=ckb('1000')-fallback.flow.balance
+   const funded=transitionReserve(fallback,deposit(topUp,250n),250n)
+   assert.equal(funded.flow.firstDeposit,100n);assert.equal(funded.flow.funded,250n)
+   assert.equal(observe(funded,309n),ckb('0.000008'),'normal salary waits one complete configured interval')
+   assert.equal(observe(funded,310n),ckb('10.000008'))
+   const first=transitionReserve(funded,{kind:'accrue',steps:1},310n)
+   const second=transitionReserve(first,{kind:'accrue',steps:1},370n)
+   assert.equal(second.flow.credit-first.flow.credit,ckb(curve==='linear'?'9.9':'9.801'))
+   assert.equal(observe(second,370n),second.flow.credit)
+   assert.equal(ledger.balance(hash,'different-owner'),0n)
+   assert.equal(ledger.deliverySummary(hash,owner).unreimbursed,0n,'shared-wallet credits alone are never external payout receipts')
+  }finally{ledger.close()}
+ }
 })
 test('a partial 4 CKB withdrawal works before reimbursement and reimbursement cannot credit it twice',()=>{
  const ledger=new PaymentLedger(':memory:')

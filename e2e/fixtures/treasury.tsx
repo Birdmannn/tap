@@ -55,6 +55,9 @@ client.getCellLiveNoCache = async value => {
 client.getCell = async point => cells.find(cell => cell.outPoint.eq(ccc.OutPoint.from(point)))
 client.getFeeRate = async () => new URLSearchParams(location.search).get('fee')==='high'?10000n:1000n
 let discoveryCalls = 0
+let walletReadError:string|undefined
+let walletReadsHeld=false
+const heldWalletReads:(()=>void)[]=[]
 const find = async function* (query: ccc.ClientIndexerSearchKeyLike) {
   discoveryCalls++
   const mode = new URLSearchParams(location.search).get('load')
@@ -70,7 +73,12 @@ const find = async function* (query: ccc.ClientIndexerSearchKeyLike) {
   }
 }
 client.findCells = find
-client.findCellsOnChain = find
+client.findCellsOnChain = async function* (query) {
+  const walletRead=query.scriptType==='lock'&&ccc.Script.from(query.script).eq(owner.script)
+  if(walletRead&&walletReadsHeld)await new Promise<void>(resolve=>heldWalletReads.push(resolve))
+  if(walletRead&&walletReadError)throw new Error(walletReadError)
+  yield* find(query)
+}
 client.getCellDeps = async (...infos) => infos.flat().map(info => ccc.CellDepInfo.from(info).cellDep)
 client.sendTransactionNoCache = async value => {
   const tx = ccc.Transaction.from(value)
@@ -99,6 +107,8 @@ let setupChecksHeld=false
 const heldSetupChecks:(()=>void)[]=[]
 let serviceReady=!['pending','read-pending'].includes(new URLSearchParams(location.search).get('setup')??'')
 let activityOverride:Partial<TreasuryActivity>={}
+let sharedBalance='0'
+let sharedBalanceError:string|undefined
 const nativeFetch=window.fetch.bind(window)
 window.fetch=async(input,options)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href)
@@ -106,6 +116,7 @@ window.fetch=async(input,options)=>{
   const setupMatch=url.pathname.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/setup$/)
   if(setupMatch&&options?.method==='POST'&&setupChecksHeld)await new Promise<void>(resolve=>heldSetupChecks.push(resolve))
   if(!setupMatch&&!['/v1/wallet/setups','/v1/wallet/treasuries','/v1/wallet/balance','/v1/node-balance/quote','/v1/node-balance/connect'].includes(url.pathname))return nativeFetch(input,options)
+  if(url.pathname==='/v1/wallet/balance'&&sharedBalanceError)return new Response(JSON.stringify({error:sharedBalanceError}),{status:504,headers:{'Content-Type':'application/json'}})
   if(url.pathname==='/v1/wallet/treasuries'){
     const activities=cells.filter(c=>c.cellOutput.type?.codeHash===config.deployment.codeHash).map(cell=>{
       const state=decodeReserve(cell.outputData),remaining=String(state.flow.balance),totalDeposited=String(state.flow.balance+state.flow.credit+state.flow.released)
@@ -126,7 +137,7 @@ window.fetch=async(input,options)=>{
     if(nodeReadError)return new Response(JSON.stringify({error:nodeReadError}),{status:400})
     serviceReadReady=true;const account=setups.find(s=>s.recipient.mode==='node')!;return new Response(JSON.stringify({publicKey:account.recipient.mode==='node'?account.recipient.publicKey:'',token:'88'.repeat(32),expiresAt:Date.now()+900000}))
   }
-  const body=setupMatch?setups.find(s=>s.treasury===setupMatch[1]):url.pathname.endsWith('/setups')?{setups}:{source:url.searchParams.get('source')??'tap',amount:'0',asset:'ckb',updatedAt:Date.now()}
+  const body=setupMatch?setups.find(s=>s.treasury===setupMatch[1]):url.pathname.endsWith('/setups')?{setups}:{source:url.searchParams.get('source')??'tap',amount:url.searchParams.get('source')==='tap'?sharedBalance:'0',asset:'ckb',updatedAt:Date.now()}
   return new Response(JSON.stringify(body??{error:'Treasury not confirmed'}),{status:body?200:404,headers:{'Content-Type':'application/json'}})
 }
 
@@ -139,6 +150,12 @@ declare global {
       holdSetupChecks: (hold:boolean)=>void
       waitingSetupChecks: ()=>number
       activity: (value:Partial<TreasuryActivity>)=>void
+      sharedBalance: (value:string)=>void
+      sharedBalanceError: (value:string|undefined)=>void
+      walletFunds: (value:string)=>void
+      walletReadError: (value:string|undefined)=>void
+      holdWalletReads: (hold:boolean)=>void
+      waitingWalletReads: ()=>number
       seed: (name: string, recipient?:TreasuryRecipient,plan?:Partial<FundingPlan>) => Promise<void>
       confirm: () => void
       deposit: (amount: string) => Promise<void>
@@ -157,6 +174,16 @@ window.tapTreasuryTest = {
   holdSetupChecks:hold=>{setupChecksHeld=hold;if(!hold)heldSetupChecks.splice(0).forEach(resume=>resume())},
   waitingSetupChecks:()=>heldSetupChecks.length,
   activity:value=>{activityOverride=value},
+  sharedBalance:value=>{sharedBalance=value},
+  sharedBalanceError:value=>{sharedBalanceError=value},
+  walletReadError:value=>{walletReadError=value},
+  holdWalletReads:hold=>{walletReadsHeld=hold;if(!hold)heldWalletReads.splice(0).forEach(resume=>resume())},
+  waitingWalletReads:()=>heldWalletReads.length,
+  walletFunds:value=>{
+    cells=cells.filter(cell=>!cell.cellOutput.lock.eq(owner.script)||cell.cellOutput.type||cell.outputData!=='0x')
+    cells.push(ccc.Cell.from({outPoint:{txHash:ccc.hashCkb(new TextEncoder().encode(`wallet funding ${Date.now()} ${value}`)),index:0},cellOutput:{lock:owner.script,capacity:parseAmount(value)},outputData:'0x'}))
+    persist()
+  },
   async seed(name,recipient={mode:'tap'},plan={}) {
     const beneficiary=await ccc.Address.fromString(config.beneficiary,client)
     const built=await buildEnforcedCreation(signer,{name,initialDeposit:parseAmount('1000').toString(),payment:parseAmount('10').toString(),interval:86400,startMode:'cap',startAt:0,destroyAt:null,savings:null,wait:{seconds:2592000,rate:'100'},recipient,...plan},beneficiary.script,config.deployment)

@@ -44,6 +44,18 @@ test('confirmed treasury setup waits for the native ready state and reuses the e
   assert.equal((await f.setup.status(treasury)).ready,false)
  }finally{f.ledger.close()}
 })
+test('shared-wallet setup is ready without a personal node, channel or balance-read approval',async()=>{
+ const f=fixture()
+ try{
+  f.ledger.db.prepare("UPDATE treasury_setups SET public_key=''").run()
+  f.setup.fiber.call=async()=>{throw new Error('Shared setup must not request a personal channel')}
+  const status=await f.setup.status(treasury)
+  assert.equal(status.ready,true);assert.equal(status.status,'ready')
+  assert.deepEqual(status.recipient,{mode:'tap'})
+  await f.setup.once();assert.equal(f.opens,0)
+  assert.equal(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM node_balance_checks').get()!.n,0)
+ }finally{f.ledger.close()}
+})
 test('an ambiguous channel open is persisted first and recovered without another open after restart',async()=>{
  const f=fixture();f.lose()
  try{

@@ -11,7 +11,13 @@ export function compactNumber(value: number, decimals = 1): string {
 
 export function ckbValue(amount:bigint):string {
   if(amount<0n)throw new Error('CKB value cannot be negative.')
-  return amount<1000n*100_000_000n?formatAmount(amount):compactNumber(Number(amount)/100_000_000)
+  if(amount>=1000n*100_000_000n)return compactNumber(Number(amount)/100_000_000)
+  // Four decimal places for ordinary amounts; keep two significant digits
+  // when that would round a positive amount to zero. All rounding is integer
+  // arithmetic and affects labels only, never accounting or payment amounts.
+  const quantum=amount<5000n?10n**BigInt(Math.max(0,amount.toString().length-2)):10000n
+  const rounded=(amount+quantum/2n)/quantum*quantum
+  return `${rounded===amount?'':'≈'}${formatAmount(rounded)}`
 }
 
 export function activityLifetime(plan:TreasuryPlan,activity:TreasuryActivity):LifetimeEstimate {

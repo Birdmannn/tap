@@ -11,6 +11,9 @@ import {NodeBalances} from './nodeBalance.ts'
 import type {SalaryAdvances} from './advanceService.ts'
 import {joyidProof} from './fixtures/joyid.ts'
 import {WalletWithdrawals} from './walletWithdrawals.ts'
+import {SalaryDelivery} from './salaryDelivery.ts'
+import {projectEarnings} from './earnings.ts'
+import {initialReserve} from '../src/enforcedTreasury.ts'
 
 const key='0x0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',target='0x0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',hash=`0x${'33'.repeat(32)}` as ccc.Hex,ckb=ccc.fixedPointFrom
 async function fixture(t:Parameters<Parameters<typeof test>[1]>[0]){
@@ -107,6 +110,40 @@ test('shared spend reservations reject overdrafts and only successful treasury p
   assert.equal(f.ledger.deliverySummary(hash,f.owner).principal,ckb('5'))
   assert.equal(f.ledger.exposure(),ckb('5'))
   await assert.rejects(f.quote('tap','keysend','6'),/Insufficient/)
+})
+test('no-node salary accrues on schedule, spends with JoyID, and pays the final remainder without a personal channel',async t=>{
+  const f=await fixture(t)
+  const state=initialReserve({name:'Shared salary',initialDeposit:String(ckb('9')),payment:String(ckb('5')),interval:60,startMode:'cap',startAt:0,savings:null,wait:{seconds:60,rate:'100'},destroyAt:null,recipient:{mode:'tap'}},f.owner,hash,ckb('1000'))
+  Object.assign(state.flow,{balance:ckb('9'),firstDeposit:100n,funded:100n,activated:100n,settled:100n,lastEvent:100n})
+  f.ledger.db.prepare('INSERT INTO treasury_setups VALUES(?,?,?)').run(hash,f.owner,'')
+  f.ledger.db.prepare('INSERT INTO registered VALUES(?)').run(hash)
+  let now=159n
+  const delivery=new SalaryDelivery({refresh:async treasury=>{
+    const proof={treasury,owner:f.owner,recipient:{mode:'tap' as const},entitled:projectEarnings(state,now).entitled,released:0n,anchor:'confirmed',blockHash:hash,chainTime:now}
+    f.ledger.observe(proof);return proof
+  }},f.setup.fiber,f.ledger)
+  await delivery.once()
+  assert.equal(f.ledger.balance(hash,f.owner),0n)
+  await assert.rejects(f.quote(),/Insufficient spendable/)
+  now=160n;await delivery.once();await delivery.once()
+  assert.equal(f.ledger.balance(hash,f.owner),ckb('5'))
+  assert.equal(f.ledger.deliverySummary(hash,f.owner).unreimbursed,0n,'crediting shared salary is not an external payment')
+  assert.equal(f.sends,0,'Tap must not send the salary to its own Fiber node')
+  const first=await f.pay(await f.quote('tap','keysend','4'))
+  assert.equal(first.status,'succeeded');assert.equal(f.ledger.balance(hash,f.owner),ckb('1'))
+  now=219n;await delivery.once();assert.equal(f.ledger.balance(hash,f.owner),ckb('1'))
+  now=220n;await delivery.once();assert.equal(f.ledger.balance(hash,f.owner),ckb('5'),'the final 4 CKB accrues at the next interval')
+  const lastQuote=await f.quote('tap','keysend','5')
+  await f.pay(lastQuote);await f.pay(lastQuote)
+  await delivery.once()
+  assert.equal(f.sends,2);assert.equal(f.ledger.balance(hash,f.owner),0n)
+  assert.equal(f.ledger.deliverySummary(hash,f.owner).principal,ckb('9'))
+  assert.equal(f.ledger.exposure(),ckb('9'))
+  assert.equal(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM salary_deliveries').get()!.n,0)
+  assert.equal(f.ledger.db.prepare('SELECT COUNT(*) AS n FROM node_balance_checks').get()!.n,0)
+  f.ledger.credit({id:'weekly',treasury:hash,owner:f.owner,recipient:{mode:'tap'},amount:ckb('9')})
+  assert.equal(f.ledger.balance(hash,f.owner),0n,'reimbursement must not pay shared salary twice')
+  assert.equal(f.ledger.exposure(),0n)
 })
 test('failed payments release the whole shared debit and invoice resets do not invent credits',async t=>{
   const f=await fixture(t)

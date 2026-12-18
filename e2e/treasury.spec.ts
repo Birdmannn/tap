@@ -21,7 +21,7 @@ for(const width of [1440,390]){
     await page.setViewportSize({width,height:900})
     await setup(page)
     await expect(page.getByLabel('Treasury lifespan',{exact:true})).toBeDisabled()
-    await expect(page.locator('#treasury-lifespan option')).toHaveCount(1)
+    await expect(page.getByLabel('Treasury lifespan',{exact:true})).toHaveText('Never destroy')
     await review(page)
     await expect(page.getByRole('button',{name:'Save treasury',exact:true})).toHaveCount(0)
     await expect(page.locator('.treasury-review')).toContainText('Network fee')

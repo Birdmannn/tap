@@ -4,6 +4,7 @@ import {TreasurySetup} from './treasurySetup.ts'
 import {NodeBalances,NodeReadAuthorizationError} from './nodeBalance.ts'
 import {SalaryAdvances} from './advanceService.ts'
 import {TreasuryActivityReader} from './treasuryActivity.ts'
+import {treasuryDepositHistory} from './treasuryHistory.ts'
 
 export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:SalaryAdvances,origin:string){
   const rates=new Map<string,{time:number;count:number}>()
@@ -19,6 +20,11 @@ export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:
       for(const[key,v]of rates)if(now-v.time>60_000)rates.delete(key)
       const rate=rates.get(ip)??{time:now,count:0};rates.set(ip,rate);if(++rate.count>240||rates.size>1000){reply(429,{error:'Please wait before refreshing again.'});return}
       const url=new URL(req.url??'/','http://localhost'),match=url.pathname.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/setup$/)
+      const history=url.pathname.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/history$/)
+      if(history&&req.method==='GET'){
+        const owner=(await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client)).script.hash()
+        reply(200,await treasuryDepositHistory(setup,history[1],owner,url.searchParams.get('cursor')??undefined));return
+      }
       if(match&&req.method==='GET'){reply(200,await setup.status(match[1]));return}
       if(match&&req.method==='POST'){
         // Ownership/destination are taken exclusively from the confirmed contract.
@@ -30,8 +36,8 @@ export function setupHandler(setup:TreasurySetup,balances:NodeBalances,advances:
       }
       if(url.pathname==='/v1/wallet/setups'&&req.method==='GET'){
         const owner=(await ccc.Address.fromString(url.searchParams.get('owner')??'',setup.client)).script.hash()
-        const {channels}=await setup.fiber.call<{channels:Parameters<TreasurySetup['status']>[1]}>('list_channels',{})
-        const rows=setup.ledger.db.prepare('SELECT treasury FROM treasury_setups WHERE owner=?').all(owner)
+        const rows=setup.ledger.db.prepare('SELECT treasury,public_key FROM treasury_setups WHERE owner=?').all(owner)
+        const channels=rows.some(row=>row.public_key)?(await setup.fiber.call<{channels:Parameters<TreasurySetup['status']>[1]}>('list_channels',{})).channels:[]
         reply(200,{setups:await Promise.all(rows.map(row=>setup.status(row.treasury as string,channels)))});return
       }
       if(url.pathname==='/v1/wallet/treasuries'&&req.method==='GET'){

@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import { Activity, ArrowDown, ArrowUp, Check, ClockFading, Copy, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, Settings2 } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, Check, ClockFading, Copy, createLucideIcon, Droplets, HandCoins, OctagonMinus, OctagonX, Plus, ReceiptText, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { formatAmount, isFundingPlan } from './treasury'
 import type { TreasuryPlan } from './treasury'
@@ -57,7 +57,36 @@ function TapMark({ active }: { active: boolean }) {
 }
 
 function Ckb({ amount, period }: { amount: bigint; period?: string }) {
-  return <>{ckbValue(amount)}<small>CKB{period ? `/${period}` : ''}</small></>
+  return <><span className="treasury-currency-amount">{ckbValue(amount)}</span><small>CKB{period ? `/${period}` : ''}</small></>
+}
+
+function useMetricColumns(){
+  const ref=useRef<HTMLDivElement>(null)
+  const [columns,setColumns]=useState(6)
+  useLayoutEffect(()=>{
+    const grid=ref.current
+    if(!grid)return
+    const measure=()=>{
+      let minimum=0
+      for(const cell of grid.children){
+        const icon=cell.querySelector('svg'),value=cell.querySelector<HTMLElement>('.treasury-metric-value'),amount=value?.querySelector<HTMLElement>('.treasury-currency-amount'),unit=value?.querySelector('small')
+        const style=getComputedStyle(cell)
+        const valueWidth=amount?Math.max(amount.getBoundingClientRect().width,unit?.getBoundingClientRect().width??0):value?.scrollWidth??0
+        minimum=Math.max(minimum,(icon?.getBoundingClientRect().width??0)+(value?parseFloat(style.gap)||0:0)+valueWidth+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+2)
+      }
+      const next=[6,3,2,1].find(count=>grid.clientWidth/count>=minimum)??1
+      setColumns(prior=>prior===next?prior:next)
+    }
+    const observer=new ResizeObserver(measure)
+    observer.observe(grid)
+    for(const content of grid.querySelectorAll('.treasury-metric-content'))observer.observe(content)
+    const mutations=new MutationObserver(measure)
+    mutations.observe(grid,{childList:true,subtree:true,characterData:true})
+    document.fonts.addEventListener('loadingdone',measure)
+    measure()
+    return()=>{observer.disconnect();mutations.disconnect();document.fonts.removeEventListener('loadingdone',measure)}
+  },[])
+  return {ref,columns}
 }
 
 export interface ListedTreasury {
@@ -68,15 +97,16 @@ export interface ListedTreasury {
   activity?: TreasuryActivity
 }
 
-export default function WalletTreasury({ treasury, notify, onConfig, configOpen, onReceive, receiveOpen = false }: { treasury: ListedTreasury; notify:Wallet['notify']; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean }) {
+export default function WalletTreasury({ treasury, notify, onConfig, configOpen, onReceive, receiveOpen = false, onHistory, historyOpen = false }: { treasury: ListedTreasury; notify:Wallet['notify']; onConfig: (id: string) => void; configOpen: boolean; onReceive?: (id: string) => void; receiveOpen?: boolean; onHistory?:(id:string)=>void;historyOpen?:boolean }) {
   const { id, address, plan, preview, activity } = treasury
+  const metrics=useMetricColumns()
   const waterDelay=useMemo(()=>`-${Array.from(id).reduce((sum,char)=>sum+char.charCodeAt(0),0)%137/10}s`,[id])
   const active = !preview && activity?.active === true
   const rate = BigInt(activity?.payment??'0')
   const period = ratePeriod(activity?.interval ?? plan.interval)
   const siphoned = activity?BigInt(activity.totalSiphoned):undefined
   const savingsChange = paymentChange(plan,activity?BigInt(activity.remainingSalary):undefined,activity?.phase==='salary'?rate:undefined)
-  const chainNote=activity?.chainUpdatedAt&&activity.updatedAt-activity.chainUpdatedAt>30_000?' chain details are from the last observed state while tap reconnects; successful payment totals continue updating.':''
+  const chainNote=activity?.chainUpdatedAt&&activity.updatedAt-activity.chainUpdatedAt>30_000?' chain details are from the last observed state while tap reconnects; verified salary totals continue updating.':''
   const statusTooltip = (!activity?'treasury activity is being read from the payment service.':active
     ? `this treasury is active and pays ${formatAmount(rate)} CKB per ${period}.`
     : 'this treasury is inactive. payments start after confirmed funding and the configured start conditions, and stop when its available funds are depleted.')+chainNote
@@ -94,16 +124,17 @@ export default function WalletTreasury({ treasury, notify, onConfig, configOpen,
   const savingsTooltip = savings
     ? `the payment change is ${savingsChange} compared with the starting payment, which is the 0% baseline. payments ${savings.curve === 'steep' ? 'decrease quickly at first, then more slowly' : 'decrease in proportion to the remaining balance'}. ${savings.mode === 'dynamic' ? 'new deposits can increase payments.' : 'payments stay at or below the starting amount.'}`
     : 'the payment change is 0% because savings are off and payments stay at the fixed amount you chose.'
-  const siphonedTooltip = siphoned!==undefined?`the total siphoned is ${formatAmount(siphoned)} CKB in successful payments. ${balanceTooltip}`:'the total siphoned is being read from successful payment records.'
+  const salaryDestination=isFundingPlan(plan)&&plan.recipient?.mode==='node'?'in successful payments to your node':'credited to your Tap wallet'
+  const siphonedTooltip = siphoned!==undefined?`the total siphoned is ${formatAmount(siphoned)} CKB ${salaryDestination}. ${balanceTooltip}`:'the total siphoned is being read from verified salary records.'
   const rewardsTooltip = activity?`this treasury has ${formatAmount(BigInt(activity.rewards))} CKB in rewards.`:'treasury rewards are being read from the payment service.'
 
   return <li data-treasury-id={id} className="wallet-treasury-grid" aria-busy={!activity} aria-label={`Treasury ${plan.name}`}>
     <TreasuryAddress notify={notify} animateOnMount className="wallet-treasury-address-row" address={address} preview={preview} onReceive={onReceive ? () => onReceive(id) : undefined} receiveOpen={receiveOpen} />
     <div className="wallet-treasury-identity">
-      <h2 className="wallet-treasury-name">{plan.name}</h2>
+      <h2 className="wallet-treasury-name"><span>{plan.name}</span>{onHistory&&<button type="button" className="header-mark header-icon treasury-history-button" aria-label={`view deposits for ${plan.name}`} title="deposit history" aria-controls="header-setup-slot" aria-expanded={historyOpen} onClick={()=>onHistory(id)}><ReceiptText strokeWidth={2.5} aria-hidden="true"/></button>}</h2>
       <div className="wallet-treasury-status"><Metric clickTooltip mark={<TapMark active={active} />} value={active ? <Ckb amount={rate} period={period} /> : undefined} tooltip={statusTooltip} /></div>
     </div>
-    <div className="wallet-treasury-metrics" aria-label="Treasury summary">
+    <div ref={metrics.ref} className="wallet-treasury-metrics" data-columns={metrics.columns} style={{'--treasury-metric-columns':metrics.columns} as CSSProperties} aria-label="Treasury summary">
       <Metric clickTooltip icon={ClockFading} value={lifetimeEstimate?compactLifetime(lifetimeEstimate):undefined} tooltip={lifetimeTooltip} />
       <Metric clickTooltip icon={plan.destroyAt === null ? OctagonMinus : OctagonX} value={plan.destroyAt === null ? 'never' : new Date(plan.destroyAt * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} tooltip={destruction} />
       <Metric clickTooltip icon={Pocket} value={!savings||activity?savingsChange:undefined} tooltip={savingsTooltip} />

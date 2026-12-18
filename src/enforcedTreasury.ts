@@ -151,13 +151,28 @@ export async function confirmedReserveIdentity(client: ccc.Client, cell: ccc.Cel
   }
   return false
 }
+type MedianHeader=Pick<ccc.ClientBlockHeader,'hash'|'parentHash'|'number'|'timestamp'>
+const medianHeaders=new WeakMap<ccc.Client,Map<ccc.Hex,MedianHeader>>()
 export async function chainMedianTime(client: ccc.Client): Promise<bigint> {
-  let header = await client.getTipHeader(); const timestamps: bigint[] = []
+  let headers=medianHeaders.get(client)
+  if(!headers){headers=new Map();medianHeaders.set(client,headers)}
+  const remember=(header:MedianHeader)=>{
+    if(typeof header.hash!=='string'||!/^0x[0-9a-f]{64}$/i.test(header.hash))return
+    // Header contents are immutable by hash, including after a reorg. Never
+    // cache by height: every walk still starts at a fresh tip and follows its
+    // exact parent hashes, so cached orphan headers cannot choose the chain.
+    headers.delete(header.hash)
+    headers.set(header.hash,{hash:header.hash,parentHash:header.parentHash,number:header.number,timestamp:header.timestamp})
+    while(headers.size>128)headers.delete(headers.keys().next().value!)
+  }
+  let header:MedianHeader = await client.getTipHeader(); const timestamps: bigint[] = []
+  remember(header)
   for (let i = 0; i < 37; i++) {
     timestamps.push(header.timestamp)
-    if (!header.number) break
-    const parent = await client.getHeaderByHash(header.parentHash)
+    if (!header.number || i === 36) break
+    const parent = headers.get(header.parentHash) ?? await client.getHeaderByHash(header.parentHash)
     if (!parent) throw new Error('Cannot verify the chain time window.')
+    if(parent.hash===header.parentHash)remember(parent)
     header = parent
   }
   timestamps.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)
