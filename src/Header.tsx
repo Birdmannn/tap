@@ -357,6 +357,7 @@ export default function Header({ wallet, pathname, setupRef, onNavigate = naviga
               <a href="https://github.com/Birdmannn/tap" target="_blank" rel="noopener noreferrer">github</a>
             </div>
           </div>
+          {isWalletPath(pathname) && activeItem === 'about' && <p className="wallet-header-description">v1 (hackathon submission): nothing to see here for now.</p>}
           <WalletFeedback wallet={wallet} paused={hovered} />
         </div>
       </div>

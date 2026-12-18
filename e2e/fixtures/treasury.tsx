@@ -109,6 +109,9 @@ let serviceReady=!['pending','read-pending'].includes(new URLSearchParams(locati
 let activityOverride:Partial<TreasuryActivity>={}
 let sharedBalance='0'
 let sharedBalanceError:string|undefined
+let activityReadsHeld=new URLSearchParams(location.search).get('walletData')==='held'
+let spendableReadsHeld=activityReadsHeld
+const heldActivityReads:(()=>void)[]=[],heldSpendableReads:(()=>void)[]=[]
 const nativeFetch=window.fetch.bind(window)
 window.fetch=async(input,options)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url,location.href)
@@ -116,6 +119,8 @@ window.fetch=async(input,options)=>{
   const setupMatch=url.pathname.match(/^\/v1\/treasuries\/(0x[0-9a-f]{64})\/setup$/)
   if(setupMatch&&options?.method==='POST'&&setupChecksHeld)await new Promise<void>(resolve=>heldSetupChecks.push(resolve))
   if(!setupMatch&&!['/v1/wallet/setups','/v1/wallet/treasuries','/v1/wallet/balance','/v1/node-balance/quote','/v1/node-balance/connect'].includes(url.pathname))return nativeFetch(input,options)
+  if(url.pathname==='/v1/wallet/treasuries'&&activityReadsHeld)await new Promise<void>(resolve=>heldActivityReads.push(resolve))
+  if(url.pathname==='/v1/wallet/balance'&&spendableReadsHeld)await new Promise<void>(resolve=>heldSpendableReads.push(resolve))
   if(url.pathname==='/v1/wallet/balance'&&sharedBalanceError)return new Response(JSON.stringify({error:sharedBalanceError}),{status:504,headers:{'Content-Type':'application/json'}})
   if(url.pathname==='/v1/wallet/treasuries'){
     const activities=cells.filter(c=>c.cellOutput.type?.codeHash===config.deployment.codeHash).map(cell=>{
@@ -152,6 +157,8 @@ declare global {
       activity: (value:Partial<TreasuryActivity>)=>void
       sharedBalance: (value:string)=>void
       sharedBalanceError: (value:string|undefined)=>void
+      holdActivityReads: (hold:boolean)=>void
+      holdSpendableReads: (hold:boolean)=>void
       walletFunds: (value:string)=>void
       walletReadError: (value:string|undefined)=>void
       holdWalletReads: (hold:boolean)=>void
@@ -176,6 +183,8 @@ window.tapTreasuryTest = {
   activity:value=>{activityOverride=value},
   sharedBalance:value=>{sharedBalance=value},
   sharedBalanceError:value=>{sharedBalanceError=value},
+  holdActivityReads:hold=>{activityReadsHeld=hold;if(!hold)heldActivityReads.splice(0).forEach(resume=>resume())},
+  holdSpendableReads:hold=>{spendableReadsHeld=hold;if(!hold)heldSpendableReads.splice(0).forEach(resume=>resume())},
   walletReadError:value=>{walletReadError=value},
   holdWalletReads:hold=>{walletReadsHeld=hold;if(!hold)heldWalletReads.splice(0).forEach(resume=>resume())},
   waitingWalletReads:()=>heldWalletReads.length,

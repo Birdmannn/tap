@@ -17,6 +17,8 @@ type ScrollPosition = { x: number; y: number }
 const scrollStorageKey = 'tap.scroll-positions.v1'
 
 export function usePageScroll(pathname: string, ready: boolean) {
+  // Creation is an overlay on the wallet, sharing its background scroll.
+  const pagePath = pathname === '/wallet/setup' ? '/wallet' : pathname
   const positions = useRef<Record<string, ScrollPosition>>({})
   const currentPath = useRef(pathname)
   const restoring = useRef(true)
@@ -58,9 +60,9 @@ export function usePageScroll(pathname: string, ready: boolean) {
 
   useLayoutEffect(() => {
     restoring.current = true
-    currentPath.current = pathname
+    currentPath.current = pagePath
     if (!ready) return
-    const position = positions.current[pathname] ?? { x: 0, y: 0 }
+    const position = positions.current[pagePath] ?? { x: 0, y: 0 }
     let cancelled = false
     const inputEvents = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const
     // ResizeObserver runs after layout and before paint, so a newly loaded
@@ -99,7 +101,7 @@ export function usePageScroll(pathname: string, ready: boolean) {
       cancelled = true
       stop()
     }
-  }, [pathname, ready])
+  }, [pathname, pagePath, ready])
 }
 
 export function navigate(path: AppPath, replace = false) {

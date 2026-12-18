@@ -1,0 +1,25 @@
+[Unit]
+Description=Authenticated shared access to the recipient Fiber node
+Requires=tap-fiber@recipient-testnet.service
+After=tap-fiber@recipient-testnet.service
+ConditionPathExists=/etc/tap-recipient-rpc/access.json
+
+[Service]
+Type=simple
+User=tap-rpc
+Group=tap-rpc
+SupplementaryGroups=tap
+WorkingDirectory=/opt/tap/app/deploy/aws/fiber-rpc-access
+ExecStart=/opt/node-v22.24.0/bin/node --experimental-wasm-modules server.mjs
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+InaccessiblePaths=/var/lib/tap/runtime /var/lib/tap/nodes /var/lib/tap/migration
+
+[Install]
+WantedBy=multi-user.target

@@ -133,6 +133,13 @@ export function useWalletRuntime(wallet:Wallet,accounts:TreasuryAccount[]){
       finally{opened.close();popup.current=null;if(mounted.current)setConnecting(false)}
     })()
   }
-  return {setups,setupError,activities:activityState.owner===wallet.address?activityState.records:{},activityError:activityState.owner===wallet.address?activityState.error:'',source,sources,selectSource:setSelected,balance:balance?.source===source?balance:null,problem,connecting,connect,readAuthorized:source==='tap'||Boolean(session),personal:source!=='tap',notify:wallet.notify}
+  const activities=activityState.owner===wallet.address?activityState.records:{}
+  const currentBalance=balance?.source===source?balance:null
+  const readAuthorized=source==='tap'||Boolean(session)
+  // Keep the initial veil until every displayed treasury and the selected
+  // balance have arrived. Retain existing data during background polling.
+  // A personal node awaiting approval must leave its connect control usable.
+  const loading=Boolean(accountKey)&&(accounts.some(account=>account.reserve&&(!setups[account.state.cellOutput.type!.hash()]||!activities[account.state.cellOutput.type!.hash()]))||(readAuthorized&&!currentBalance))
+  return {setups,setupError,activities,activityError:activityState.owner===wallet.address?activityState.error:'',source,sources,selectSource:setSelected,balance:currentBalance,loading,problem,connecting,connect,readAuthorized,personal:source!=='tap',notify:wallet.notify}
 }
 export type WalletRuntime=ReturnType<typeof useWalletRuntime>

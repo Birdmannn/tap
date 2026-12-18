@@ -140,6 +140,7 @@
   line-height: 1.5;
 }
 .header-content-row p { margin: 0; color: inherit; }
+.wallet-header-description { margin: 0 calc(var(--header-height) / 2) 12px calc(var(--header-height) * .416); color: #fff; font-family: 'Redaction', Times, serif; font-style: italic; font-weight: 400; font-size: clamp(9.504px, 1.0692vw, 14.256px); line-height: 1.5; }
 .header-socials { display: flex; gap: 20px; margin-left: auto; }
 .header-socials > :is(a, span):hover,
 .header-socials > a:focus-visible {
@@ -486,6 +487,7 @@ footer { background: #000; padding-inline: 24px; }
 .treasury-tap-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .wallet-treasury-status .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
 button.treasury-metric-icon { cursor: pointer; }
+button.treasury-metric-icon:hover:not(:disabled) { transform: none; }
 .treasury-metric-icon:is(:hover, :focus-visible) { outline: 0; background: #00000004; transform: none; z-index: 3; }
 .treasury-metric-icon:is(:hover, :focus-visible) svg { transform: none; }
 .treasury-remaining-fill { position: absolute; inset: 0; background: #dedede; transform-origin: left center; pointer-events: none; transition: transform 650ms cubic-bezier(.22, 1, .36, 1); mask-image: linear-gradient(#000, #000), url('/water-edge.svg'); mask-size: calc(100% - 16px) 100%, 24px 192px; mask-position: left top, right top; mask-repeat: no-repeat, repeat-y; mask-mode: alpha; animation: treasury-water-edge 8.7s linear infinite; animation-delay: var(--water-delay, 0s); }
@@ -616,9 +618,8 @@ button.treasury-metric-icon { cursor: pointer; }
 .header-setup-surface .treasury-actions .secondary { color: #fff; border-color: #ffffff40; background: transparent; }
 .header-setup-surface .treasury-review-note { border-color: #ffffff24; }
 .header-setup-surface .treasury-facts dt { color: #aaa; }
-.shell-setup .wallet-body { position: fixed; top: calc(var(--header-top) * 2 + var(--header-base-height, 62.4px)); bottom: calc(var(--setup-footer-height, 70px) + var(--setup-bottom)); left: 50%; width: var(--shell-width); margin-top: 0; transform: translateX(-50%); }
-.shell-config .wallet-body { position: static; top: auto; bottom: auto; left: auto; width: auto; margin-top: calc(var(--header-top) / 2); transform: none; }
-.shell-config main::after { content: ''; height: calc(var(--setup-footer-height, 70px) + 25px); flex-shrink: 0; }
+.shell-setup .wallet-body-gated { position: fixed; top: calc(var(--header-top) * 2 + var(--header-base-height, 62.4px)); bottom: calc(var(--setup-footer-height, 70px) + var(--setup-bottom)); left: 50%; width: var(--shell-width); margin-top: 0; transform: translateX(-50%); }
+.shell-setup main::after { content: ''; height: calc(var(--setup-footer-height, 70px) + 25px); flex-shrink: 0; }
 .shell-setup footer {
   position: fixed;
   z-index: 11;
@@ -647,7 +648,7 @@ button.treasury-metric-icon { cursor: pointer; }
 @media (max-width: 760px) {
   .shell { --setup-bottom: 16px; }
   .app-header-setup .header-setup-surface { padding-inline: 20px; padding-top: 14px; }
-  .shell-setup .wallet-body { top: calc(var(--header-top) * 2 + 49.2px); }
+  .shell-setup .wallet-body-gated { top: calc(var(--header-top) * 2 + 49.2px); }
   .header-setup-surface .treasury-config-panel .treasury-section-heading h2 { font-size: clamp(28px, 6.8vw, 46px); }
   .header-setup-surface .treasury-stage-note { padding: 14px 16px; }
   .header-setup-surface .treasury-section-heading { gap: 12px; }

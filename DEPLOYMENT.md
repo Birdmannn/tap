@@ -154,3 +154,35 @@ Local operational metadata, including both public keys and funding addresses,
 is in the ignored `.tap-runtime/aws-hosted-node-details.json`. Private keys and
 passwords are not included in that metadata file. Never paste runtime secrets
 into SSM commands or their logged output.
+
+## Authenticated access for another project
+
+The recipient node has an authenticated HTTPS RPC endpoint at
+`https://api.thetaprotocol.xyz/fiber/recipient`, independent of Tap/JoyID login.
+The original RPC stays private at `127.0.0.1:8237`. A separate loopback gateway on
+8239 verifies scoped Biscuit bearer credentials before forwarding allowed calls.
+No Fiber node, payment worker or existing wallet API restart was required.
+
+The gateway service is `tap-recipient-rpc.service`. Configuration and the
+revocation allowlist are `/etc/tap-recipient-rpc/access.json`; the issuer private
+key is root-only at `/etc/tap-recipient-rpc/issuer-private.key`. The gateway runs
+as a separate `tap-rpc` user and cannot read the node keys or databases.
+
+The initial shareable connection file is `.tap-runtime/friend-node-access.json`
+on the local machine, with mode 0600. It includes the RPC URL, node public key,
+network, scoped bearer token, allowed methods and expiry of 17 January 2027.
+This file is a secret: it permits spending from the existing recipient node's
+balance and reading its payment history. No separate per-project balance or
+spending limit is created. Use it from a backend, not a public frontend bundle.
+
+An encrypted export delivered the credential without logging its plaintext.
+Live HTTPS verification covered missing/invalid credentials, node identity,
+reading the 12 existing channels, rejecting node administration, generating and
+cancelling a receiving invoice, and a successful payment dry run. The dry run
+created no payment session. Eleven gateway authentication/forwarding checks
+passed both locally and on the VPS. Actual external-project transfers have not
+been initiated as part of this setup.
+
+See [the shared RPC runbook](deploy/aws/fiber-rpc-access/README.md) for exact
+permissions, revocation and rotation. A backend example is provided at
+`deploy/aws/fiber-rpc-access/example-client.mjs`.

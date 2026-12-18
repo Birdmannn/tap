@@ -36,7 +36,7 @@ function TapApp() {
   return <div className={`shell${walletPath ? ' shell-wallet' : ''}${(pathname === '/wallet/setup' || configOpen) && address && !draft.suspended ? ' shell-setup' : ''}${configOpen ? ' shell-config' : ''}`}>
     <Header wallet={wallet} pathname={pathname} setupRef={setSetupTarget} />
     <main>
-      {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} setupTarget={setupTarget} /> : <p className="wallet-loading">Checking JoyID…</p>) : <>
+      {walletPath ? (wallet.address ? <TreasuryWorkspace key={wallet.address} wallet={wallet} pathname={pathname} setupTarget={setupTarget} /> : <div className="wallet-body wallet-body-gated" aria-busy="true"><div className="wallet-frost" aria-hidden="true" /><div className="wallet-gate-control"><div className="wallet-gate-state wallet-gate-state-active" role="status" aria-label="Loading wallet"><img className="treasury-loading-logo" src="/brand/tap-black.png" alt="" /><span className="sr-only">loading wallet…</span></div></div></div>) : <>
         <div className="heading"><div><h1><img className="heading-logo" src="/brand/tap-black.png" alt="" />Your income, <span className="heading-italic">on your terms.</span></h1><p>Turn contract earnings into a salary you pay yourself.</p></div><span className="badge">CKB {network.toUpperCase()}</span></div>
         <HomeGuide wallet={wallet} />
       </>}

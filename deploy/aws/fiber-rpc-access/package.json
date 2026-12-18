@@ -1,0 +1,9 @@
+{
+  "name": "tap-recipient-rpc-access",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@biscuit-auth/biscuit-wasm": "0.6.0"
+  }
+}

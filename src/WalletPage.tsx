@@ -7,10 +7,12 @@ import type {Wallet} from './wallet'
 
 export default function WalletPage({ runtime, treasury, notify, setupOpen = false, configId, onConfig, onReceive, receiveOpen = false, onHistory, historyOpen = false, onCreate, canCreate, onSend, canSend,onWalletReceive }: { runtime?:WalletRuntime; treasury: TreasuryManager; notify:Wallet['notify']; setupOpen?: boolean; configId: string | null; onConfig: (id: string) => void; onReceive?: (id: string) => void; receiveOpen?: boolean; onHistory?:(id:string)=>void;historyOpen?:boolean; onCreate: () => void; canCreate: boolean; onSend:()=>void; canSend:boolean;onWalletReceive?:()=>void }) {
   const addresses = treasury.accounts.map(account => ({ id: account.id, plan: account.plan, address: account.address, preview: false, activity:runtime?.activities[account.state.cellOutput.type!.hash()] }))
-  const gated = network === 'testnet' && addresses.length === 0 && treasury.pending.length === 0
-  const gateState = treasury.loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
+  const empty = network === 'testnet' && addresses.length === 0 && treasury.pending.length === 0
+  const loading = treasury.loading || Boolean(runtime?.loading)
+  const gated = empty || loading
+  const gateState = loading ? 'loading' : treasury.loadError ? 'retry' : 'commence'
 
-  return <div className={`wallet-body wallet-address-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={treasury.loading || treasury.recovering} inert={setupOpen} aria-hidden={setupOpen}>
+  return <div className={`wallet-body wallet-address-body${gated ? ' wallet-body-gated' : ''}`} aria-busy={loading || treasury.recovering} inert={setupOpen} aria-hidden={setupOpen}>
     <div className="wallet-content" inert={gated} aria-hidden={gated}>
     <SpendableBalance runtime={runtime} onCreate={onCreate} canCreate={canCreate} onSend={onSend} canSend={canSend} onReceive={onWalletReceive}/>
     <ul className="wallet-address-list" aria-label="Treasury addresses">

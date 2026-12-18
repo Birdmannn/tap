@@ -55,6 +55,60 @@ test('a wallet with a confirmed treasury skips the commence screen',async({page}
   await expect(page.getByRole('button',{name:'new treasury',exact:true})).toBeEnabled()
 })
 
+for(const width of [1440,390]){
+  for(const first of ['details','balance'] as const){
+    test(`wallet stays blurred until both ${first} and the other initial read finish at ${width}px`,async({page})=>{
+      await page.setViewportSize({width,height:900})
+      await page.route('https://fonts.googleapis.com/**',route=>route.abort())
+      await page.goto('/e2e/fixtures/treasury.html?load=empty',{waitUntil:'domcontentloaded'})
+      const reference=await page.locator('.wallet-frost').evaluate(el=>{
+        const box=el.getBoundingClientRect(),style=getComputedStyle(el)
+        return {x:box.x,y:box.y,width:box.width,height:box.height,radius:style.borderRadius,blur:style.backdropFilter}
+      })
+      await openTreasury(page,'Loading existing funds')
+      await page.goto('/e2e/fixtures/treasury.html?walletData=held',{waitUntil:'domcontentloaded'})
+      const loader=page.getByRole('status',{name:'Loading treasuries'})
+      await expect(loader).toBeVisible()
+      await expect(page.locator('.wallet-body')).toHaveAttribute('aria-busy','true')
+      await expect(page.locator('.wallet-content')).toHaveAttribute('inert','')
+      await expect(page.locator('.wallet-frost')).toBeVisible()
+      const frost=await page.locator('.wallet-frost').evaluate(el=>{
+        const box=el.getBoundingClientRect(),style=getComputedStyle(el)
+        return {x:box.x,y:box.y,width:box.width,height:box.height,radius:style.borderRadius,blur:style.backdropFilter}
+      })
+      expect(frost).toEqual(reference)
+      await page.evaluate(first=>{
+        window.tapTreasuryTest.sharedBalance('123400000000')
+        if(first==='details')window.tapTreasuryTest.holdActivityReads(false)
+        else window.tapTreasuryTest.holdSpendableReads(false)
+      },first)
+      await expect(loader).toBeVisible()
+      await page.evaluate(()=>{window.tapTreasuryTest.holdActivityReads(false);window.tapTreasuryTest.holdSpendableReads(false)})
+      await expect(loader).not.toBeVisible()
+      await expect(page.locator('.wallet-body')).toHaveAttribute('aria-busy','false')
+      await expect(page.locator('.wallet-spendable-value > span').first()).toHaveText('1234')
+      await expect(page.getByRole('button',{name:'new treasury',exact:true})).toBeEnabled()
+      // Polling may be slow later without hiding already loaded balances.
+      await page.evaluate(()=>{window.tapTreasuryTest.holdActivityReads(true);window.tapTreasuryTest.holdSpendableReads(true);window.dispatchEvent(new Event('focus'))})
+      await expect(loader).not.toBeVisible()
+      await expect(page.locator('.wallet-spendable-value > span').first()).toHaveText('1234')
+      await page.getByRole('link',{name:'Home',exact:true}).click()
+      await page.getByRole('link',{name:'Wallet',exact:true}).click()
+      await expect(loader).toBeVisible()
+      await page.evaluate(()=>{window.tapTreasuryTest.holdActivityReads(false);window.tapTreasuryTest.holdSpendableReads(false)})
+      await expect(loader).not.toBeVisible()
+    })
+  }
+}
+
+test('a personal node awaiting approval leaves its connect control accessible',async({page})=>{
+  await openTreasury(page,'Shared wallet')
+  await page.evaluate(()=>window.tapTreasuryTest.seed('Personal node',{mode:'node',publicKey:'0x02265053420f695549d18e331fcddee7ff74c37a2e592e758867756e4047bedf83'}))
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(page.locator('.wallet-frost')).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'connect node balance',exact:true})).toBeEnabled()
+})
+
 test('returning to a recently loaded empty wallet reuses discovery without a loading screen', async ({ page }) => {
   await page.route('https://fonts.googleapis.com/**', route => route.abort())
   await page.goto('/e2e/fixtures/treasury.html?load=empty', { waitUntil: 'domcontentloaded' })
